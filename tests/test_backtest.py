@@ -1,0 +1,137 @@
+import unittest
+
+import pandas as pd
+
+from backtest.data import gap_stats
+from backtest.metrics import compute_metrics
+from backtest.simulate import SimulatedTrade
+
+
+def make_trade(**overrides) -> SimulatedTrade:
+    values = {
+        "symbol": "TEST-USDT",
+        "direction": "UP",
+        "entry": 100.0,
+        "stop": 98.5,
+        "tp1": 102.25,
+        "tp2": 103.0,
+        "tp3": 103.75,
+        "risk": 1.5,
+        "opened_at_ms": 1_700_000_000_000,
+        "expires_at_ms": 1_700_000_000_000 + 8 * 3_600_000,
+        "strategy": "indicator",
+    }
+    values.update(overrides)
+    return SimulatedTrade(**values)
+
+
+class SimulatedTradeTest(unittest.TestCase):
+    def test_tp1_then_midpoint_stop(self):
+        # New default: after TP1 the stop trails halfway entry→TP1, so a
+        # rescued trade banks +1.125R instead of +0.75R.
+        trade = make_trade(tp1_stop_fraction=0.5)
+        trade.process_candle(100.0, 102.3, 99.8, 102.0, 1_700_000_000_000, 1_700_000_300_000)
+        self.assertTrue(trade.tp1_hit)
+        self.assertAlmostEqual(trade.stop, 101.125)
+        self.assertAlmostEqual(trade.realized_r, 0.75)
+        trade.process_candle(102.0, 102.0, 100.5, 101.0, 1_700_000_300_000, 1_700_000_600_000)
+        self.assertEqual(trade.status, "BE")
+        self.assertAlmostEqual(trade.pnl_r, 1.125)
+
+    def test_tp1_then_breakeven(self):
+        trade = make_trade()
+        trade.process_candle(100.0, 102.3, 99.8, 102.0, 1_700_000_000_000, 1_700_000_300_000)
+        self.assertTrue(trade.tp1_hit)
+        self.assertFalse(trade.tp2_hit)
+        self.assertEqual(trade.status, "ACTIVE")
+        self.assertAlmostEqual(trade.realized_r, 0.75)
+        trade.process_candle(102.0, 102.0, 99.9, 100.0, 1_700_000_300_000, 1_700_000_600_000)
+        self.assertEqual(trade.status, "BE")
+        self.assertAlmostEqual(trade.pnl_r, 0.75)
+
+    def test_full_tp_is_win(self):
+        trade = make_trade()
+        trade.process_candle(100.0, 104.0, 99.9, 103.9, 1_700_000_000_000, 1_700_000_300_000)
+        self.assertEqual(trade.status, "WIN")
+        self.assertTrue(trade.tp1_hit)
+        self.assertTrue(trade.tp2_hit)
+        self.assertTrue(trade.tp3_hit)
+        self.assertAlmostEqual(trade.pnl_r, 1.85)
+
+    def test_stop_before_tp1_is_loss(self):
+        trade = make_trade()
+        trade.process_candle(100.0, 100.4, 98.4, 98.6, 1_700_000_000_000, 1_700_000_300_000)
+        self.assertEqual(trade.status, "LOSS")
+        self.assertAlmostEqual(trade.pnl_r, -1.0)
+        self.assertLessEqual(trade.mae_r, -1.0)
+
+    def test_short_tp1_then_breakeven(self):
+        trade = make_trade(
+            direction="DOWN",
+            stop=101.5,
+            tp1=97.75,
+            tp2=97.0,
+            tp3=96.25,
+        )
+        trade.process_candle(100.0, 100.2, 97.7, 98.0, 1_700_000_000_000, 1_700_000_300_000)
+        self.assertTrue(trade.tp1_hit)
+        trade.process_candle(98.0, 100.1, 98.0, 99.9, 1_700_000_300_000, 1_700_000_600_000)
+        self.assertEqual(trade.status, "BE")
+        self.assertAlmostEqual(trade.pnl_r, 0.75)
+
+    def test_expiry_marks_to_market(self):
+        trade = make_trade(expires_at_ms=1_700_000_300_000)
+        trade.process_candle(100.0, 101.0, 99.5, 100.5, 1_700_000_000_000, 1_700_000_300_000)
+        self.assertEqual(trade.status, "EXPIRED")
+        self.assertAlmostEqual(trade.pnl_r, 0.5 / 1.5)
+
+    def test_mfe_and_mae(self):
+        trade = make_trade()
+        trade.process_candle(100.0, 101.5, 99.0, 101.0, 1_700_000_000_000, 1_700_000_300_000)
+        self.assertAlmostEqual(trade.mfe_r, 1.0)
+        self.assertAlmostEqual(trade.mae_r, -2.0 / 3.0)
+
+
+class GapStatsTest(unittest.TestCase):
+    def test_dense_history_has_no_gaps(self):
+        frame = pd.DataFrame({"time": [i * 300_000 for i in range(100)]})
+        expected, missing = gap_stats(frame, "5m")
+        self.assertEqual(expected, 100)
+        self.assertEqual(missing, 0)
+
+    def test_holes_are_counted(self):
+        # BingX can return an empty page mid-range; the hole must be visible.
+        times = [0, 300_000, 600_000, 900_000, 3_000_000, 3_300_000]
+        frame = pd.DataFrame({"time": times})
+        expected, missing = gap_stats(frame, "5m")
+        self.assertEqual(expected, 12)
+        self.assertEqual(missing, 6)
+
+
+class MetricsTest(unittest.TestCase):
+    def test_profit_factor_and_drawdown(self):
+        first = make_trade()
+        first.status = "WIN"
+        first.pnl_r = 2.0
+        first.exit_time_ms = 1
+        second = make_trade()
+        second.status = "LOSS"
+        second.pnl_r = -1.0
+        second.exit_time_ms = 2
+        third = make_trade()
+        third.status = "BE"
+        third.pnl_r = 0.5
+        third.exit_time_ms = 3
+
+        metrics = compute_metrics([first, second, third])
+        self.assertEqual(metrics["total"], 3)
+        self.assertEqual(metrics["wins"], 1)
+        self.assertEqual(metrics["losses"], 1)
+        self.assertAlmostEqual(metrics["winrate_pct"], 50.0)
+        self.assertAlmostEqual(metrics["total_r"], 1.5)
+        self.assertAlmostEqual(metrics["profit_factor"], 2.5)
+        self.assertAlmostEqual(metrics["max_drawdown_r"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

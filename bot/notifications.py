@@ -1,0 +1,68 @@
+import asyncio
+import logging
+from urllib.parse import quote, urlencode
+
+from aiogram.enums import ParseMode
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+logger = logging.getLogger(__name__)
+
+
+async def send_signal(
+    bot,
+    user_id: int,
+    text: str,
+    web_url: str,
+    symbol: str,
+    entry: float,
+    tp1: float,
+    tp2: float,
+    tp3: float,
+    stop: float,
+) -> bool:
+    """Send a signal and return True only if Telegram accepted it.
+
+    The old version swallowed errors, so the tracker counted alerts that the
+    user never received.  A short retry makes transient network errors harmless.
+    """
+    query = urlencode(
+        {
+            "entry": entry,
+            "tp1": tp1,
+            "tp2": tp2,
+            "tp3": tp3,
+            "stop": stop,
+        }
+    )
+    keyboard = None
+    if web_url:
+        link = f"{web_url.rstrip('/')}/chart/{quote(symbol)}?{query}"
+        keyboard = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="📈 График с уровнями", url=link)]
+            ]
+        )
+
+    last_error: Exception | None = None
+    for attempt in range(3):
+        try:
+            await bot.send_message(
+                user_id,
+                text,
+                reply_markup=keyboard,
+                parse_mode=ParseMode.HTML,
+            )
+            return True
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                "Ошибка отправки сигнала %s (попытка %s/3): %s",
+                symbol,
+                attempt + 1,
+                exc,
+            )
+            if attempt < 2:
+                await asyncio.sleep(1.0 + attempt)
+
+    logger.error("Не удалось отправить сигнал %s: %s", symbol, last_error)
+    return False

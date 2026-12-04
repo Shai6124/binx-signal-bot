@@ -1,0 +1,15 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+signals.log
+active_signals.json
+stats.json
+stats.json.bak
+.pytest_cache/
+backtest_cache/
+backtest_results/
+signal_journal.jsonl
+signal_journal.jsonl.1

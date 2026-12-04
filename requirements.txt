@@ -1,0 +1,9 @@
+aiogram>=3.13,<4
+aiohttp>=3.9,<4
+pandas>=2.0,<4
+numpy>=1.24,<3
+ta>=0.11,<1
+websockets>=12,<18
+fastapi>=0.110,<1
+uvicorn>=0.29,<1
+python-dotenv>=1.0,<2

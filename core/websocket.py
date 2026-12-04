@@ -1,0 +1,668 @@
+import asyncio
+import gzip
+import json
+import logging
+import re
+import time
+import uuid
+from datetime import datetime, timedelta
+
+import aiohttp
+import websockets
+from websockets.exceptions import ConnectionClosed
+
+from bot.formatting import (
+    BE_TIP,
+    TIME_STOP_HINT,
+    copy_line,
+    entry_window_line,
+    impulse_line,
+    quote_block,
+    score_bar,
+    session_line,
+    signal_header,
+    trade_plan,
+)
+from bot.notifications import send_signal
+from config import (
+    ATR_STOP_MULT,
+    BINGX_WS_URL,
+    CONCURRENCY,
+    EXTRA_STRATEGIES,
+    GLOBAL_SIGNAL_COOLDOWN_SEC,
+    KLINE_LIMIT_15M,
+    KLINE_LIMIT_1H,
+    KLINE_LIMIT_5M,
+    MAX_ACTIVE_SIGNALS,
+    MAX_OB_ATR,
+    MAX_RISK_PCT,
+    MAX_SIGNALS_PER_HOUR,
+    MIN_RR_RATIO,
+    PER_SYMBOL_COOLDOWN_MIN,
+    SHADOW_MODE,
+    TP1_ATR_MULT,
+    TP1_CLOSE,
+    TP2_ATR_MULT,
+    TP2_CLOSE,
+    TP3_ATR_MULT,
+    TP3_CLOSE,
+)
+from core.api import get_klines, get_realtime_price
+from core.journal import record_decision
+from core.levels import LevelConfig, calculate_levels
+from core.pump_detector import detect_pump
+from core.rate_limiter import SignalRateLimiter
+from core.signal_engine import (
+    StrategyConfig,
+    analyze_setup,
+    ob_near_price,
+    rejection_reason,
+    select_signal,
+)
+from core.state import AppContext
+from strategies.registry import EXTRA_STRATEGIES_MAP
+
+logger = logging.getLogger(__name__)
+
+analysis_semaphore = asyncio.Semaphore(CONCURRENCY)
+LAST_SIGNALS: dict[str, datetime] = {}
+IN_PROGRESS: set[str] = set()
+signal_limiter = SignalRateLimiter(
+    GLOBAL_SIGNAL_COOLDOWN_SEC, MAX_SIGNALS_PER_HOUR
+)
+
+
+def _calculate_levels(
+    price: float, atr: float, is_up: bool
+) -> dict[str, float] | None:
+    return calculate_levels(
+        price,
+        atr,
+        is_up,
+        LevelConfig(
+            stop_mult=ATR_STOP_MULT,
+            tp1_mult=TP1_ATR_MULT,
+            tp2_mult=TP2_ATR_MULT,
+            tp3_mult=TP3_ATR_MULT,
+            max_risk_pct=MAX_RISK_PCT,
+            min_rr=MIN_RR_RATIO,
+        ),
+    )
+
+
+def _ob_near_price(price: float, ob: dict, atr: float) -> bool:
+    """Backward-compatible wrapper around the shared OB proximity check."""
+    return ob_near_price(price, ob, atr, MAX_OB_ATR)
+
+
+_TP_FRACTIONS = (TP1_CLOSE, TP2_CLOSE, TP3_CLOSE)
+
+
+def _signal_tail(
+    symbol: str,
+    bias: str,
+    price: float,
+    levels: dict[str, float],
+    atr: float | None,
+) -> list[str]:
+    """Shared post-plan block: copy line, entry window, time-stop hint."""
+    lines = [copy_line(symbol, bias, price, levels), ""]
+    window = entry_window_line(price, atr)
+    if window:
+        lines.append(window)
+    lines.append(TIME_STOP_HINT)
+    lines.append("")
+    return lines
+
+
+def _smc_text(
+    symbol: str,
+    quick_change: float,
+    price: float,
+    levels: dict[str, float],
+    setup: dict,
+    bias: str,
+    atr: float | None = None,
+) -> str:
+    structure = [
+        f"✂️ {setup['sweep']['desc']}",
+        "✅ BOS — структура подтвердила смену направления",
+        f"📦 {setup['ob']['desc']}",
+    ]
+    return "\n".join(
+        [
+            signal_header(bias, symbol, "🧠 <b>SMC</b>"),
+            impulse_line(quick_change),
+            session_line(),
+            "",
+            trade_plan(price, levels, _TP_FRACTIONS),
+            *_signal_tail(symbol, bias, price, levels, atr),
+            quote_block(structure, title="Структура сделки:"),
+            "",
+            BE_TIP,
+        ]
+    )
+
+
+def _indicator_text(
+    symbol: str,
+    quick_change: float,
+    price: float,
+    levels: dict[str, float],
+    result: dict,
+    bias: str,
+    atr: float | None = None,
+) -> str:
+    context = result["context"]
+    details = [f"✅ {item}" for item in result["details"]]
+    if not details:
+        details = ["—"]
+    return "\n".join(
+        [
+            signal_header(bias, symbol, "📊 <b>ИНДИКАТОРНЫЙ</b>"),
+            impulse_line(quick_change),
+            session_line(),
+            "",
+            trade_plan(price, levels, _TP_FRACTIONS),
+            *_signal_tail(symbol, bias, price, levels, atr),
+            f"Сетап <b>{result['score']}/{result['max_score']}</b> "
+            f"{score_bar(result['score'], result['max_score'])}",
+            f"ADX {float(context['adx']):.1f} · "
+            f"RSI {float(context['rsi']):.1f}",
+            "",
+            quote_block(details, title="Почему сигнал:"),
+            "",
+            BE_TIP,
+        ]
+    )
+
+
+def _extra_text(
+    symbol: str,
+    quick_change: float,
+    price: float,
+    levels: dict[str, float],
+    setup: dict,
+    bias: str,
+    atr: float | None = None,
+) -> str:
+    return "\n".join(
+        [
+            signal_header(bias, symbol, f"⚡ <b>{setup['strategy']}</b>"),
+            impulse_line(quick_change),
+            session_line(),
+            "",
+            trade_plan(price, levels, _TP_FRACTIONS),
+            *_signal_tail(symbol, bias, price, levels, atr),
+            quote_block([setup["desc"]], title="Идея сделки:"),
+            "",
+            BE_TIP,
+        ]
+    )
+
+
+async def _send_and_track(
+    ctx: AppContext,
+    symbol: str,
+    direction: str,
+    price: float,
+    levels: dict[str, float],
+    quick_change: float,
+    text: str,
+) -> bool:
+    if not ctx.state.running:
+        return False
+
+    if SHADOW_MODE:
+        # Validate the full pipeline without sending or tracking anything.
+        # The per-symbol cooldown still applies so the log stays readable.
+        LAST_SIGNALS[symbol] = datetime.now()
+        logger.info(
+            "SHADOW: %s %s entry=%.8g stop=%.8g tp1=%.8g (не отправлено)",
+            symbol,
+            direction,
+            price,
+            levels["stop"],
+            levels["tp1"],
+        )
+        return True
+
+    if ctx.tracker.has_active_signal(symbol):
+        return False
+    if ctx.tracker.active_count >= MAX_ACTIVE_SIGNALS:
+        logger.info(
+            "Сигнал %s пропущен: лимит активных %s",
+            symbol,
+            MAX_ACTIVE_SIGNALS,
+        )
+        return False
+
+    if not signal_limiter.allow():
+        logger.info(
+            "Сигнал %s пропущен глобальным лимитером (%s/час, пауза %sс)",
+            symbol,
+            MAX_SIGNALS_PER_HOUR,
+            GLOBAL_SIGNAL_COOLDOWN_SEC,
+        )
+        return False
+
+    added = ctx.tracker.add_signal(
+        symbol,
+        direction,
+        price,
+        levels["tp1"],
+        levels["tp2"],
+        levels["tp3"],
+        levels["stop"],
+    )
+    if not added:
+        return False
+
+    sent = await send_signal(
+        ctx.bot,
+        ctx.user_id,
+        text,
+        ctx.web_url,
+        symbol,
+        price,
+        levels["tp1"],
+        levels["tp2"],
+        levels["tp3"],
+        levels["stop"],
+    )
+    if not sent:
+        ctx.tracker.remove_signal(symbol)
+        return False
+
+    LAST_SIGNALS[symbol] = datetime.now()
+    logger.info(
+        "Сигнал отправлен: %s %s entry=%.8g stop=%.8g tp1=%.8g",
+        symbol,
+        direction,
+        price,
+        levels["stop"],
+        levels["tp1"],
+    )
+    return True
+
+
+async def process_symbol_wrapper(
+    session, symbol: str, quick_change: float, ctx: AppContext
+) -> None:
+    if not ctx.state.running:
+        return
+    if quick_change == 0:
+        return
+    if symbol in IN_PROGRESS:
+        return
+
+    IN_PROGRESS.add(symbol)
+    try:
+        if ctx.tracker.has_active_signal(symbol):
+            return
+        if symbol in LAST_SIGNALS and (
+            datetime.now() - LAST_SIGNALS[symbol]
+            < timedelta(minutes=PER_SYMBOL_COOLDOWN_MIN)
+        ):
+            return
+        if ctx.tracker.active_count >= MAX_ACTIVE_SIGNALS:
+            return
+
+        async with analysis_semaphore:
+            df_5m = await get_klines(session, symbol, "5m", KLINE_LIMIT_5M)
+            df_15m = await get_klines(session, symbol, "15m", KLINE_LIMIT_15M)
+            df_1h = await get_klines(session, symbol, "1h", KLINE_LIMIT_1H)
+
+        if df_5m is None or len(df_5m) < 35:
+            return
+
+        real_price = await get_realtime_price(session, symbol)
+        if real_price is None or real_price <= 0:
+            return
+
+        # The last row is the live candle.  Update it for completeness, but all
+        # indicator math below uses only closed candles.
+        last_index = df_5m.index[-1]
+        df_5m.loc[last_index, "close"] = real_price
+        df_5m.loc[last_index, "high"] = max(
+            float(df_5m.loc[last_index, "high"]), real_price
+        )
+        df_5m.loc[last_index, "low"] = min(
+            float(df_5m.loc[last_index, "low"]), real_price
+        )
+
+        # One shared engine for live and backtest: direction comes from the
+        # 15m/1h trend, all indicators are calculated on closed 5m candles.
+        strategy_config = StrategyConfig()
+        candidate = analyze_setup(
+            df_5m,
+            df_15m,
+            df_1h,
+            real_price,
+            symbol,
+            datetime.now(),
+            strategy_config.levels,
+        )
+        decision = select_signal(candidate, strategy_config)
+        reason = "ok" if decision else rejection_reason(
+            candidate, strategy_config
+        )
+        record_decision(
+            candidate,
+            decision.kind if decision else None,
+            reason,
+            selected=decision is not None,
+        )
+        if decision:
+            atr_value = float(
+                (decision.context or {}).get("atr") or 0.0
+            ) or None
+            if decision.kind == "smc":
+                text = _smc_text(
+                    symbol,
+                    quick_change,
+                    real_price,
+                    decision.levels,
+                    decision.smc,
+                    decision.bias,
+                    atr=atr_value,
+                )
+            else:
+                text = _indicator_text(
+                    symbol,
+                    quick_change,
+                    real_price,
+                    decision.levels,
+                    decision.indicator,
+                    decision.bias,
+                    atr=atr_value,
+                )
+            sent = await _send_and_track(
+                ctx,
+                symbol,
+                decision.bias,
+                real_price,
+                decision.levels,
+                quick_change,
+                text,
+            )
+            # SMC is terminal even if the rate limiter rejects it, matching the
+            # old flow.  An indicator signal may fall through to extras.
+            if decision.kind == "smc" or sent:
+                return
+        else:
+            logger.debug("%s: сигнал не выбран (%s)", symbol, reason)
+            if reason in ("htf", "context", "risk", "rr", "extended"):
+                return
+
+        bias = candidate.bias
+        is_up = bias == "UP"
+        levels = candidate.levels
+        atr_value = float(
+            (candidate.context or {}).get("atr") or 0.0
+        ) or None
+
+        # Optional strategies are disabled unless EXTRA_STRATEGIES is set.
+        for strategy_name in EXTRA_STRATEGIES:
+            strategy = EXTRA_STRATEGIES_MAP.get(strategy_name)
+            if strategy is None:
+                continue
+            try:
+                extra_setup = strategy.check_setup(df_5m, is_up)
+            except Exception as exc:
+                logger.warning(
+                    "Стратегия %s упала на %s: %s", strategy_name, symbol, exc
+                )
+                continue
+            if extra_setup:
+                sent = await _send_and_track(
+                    ctx,
+                    symbol,
+                    bias,
+                    real_price,
+                    levels,
+                    quick_change,
+                    _extra_text(
+                        symbol,
+                        quick_change,
+                        real_price,
+                        levels,
+                        extra_setup,
+                        bias,
+                        atr=atr_value,
+                    ),
+                )
+                if sent:
+                    return
+    except Exception as exc:
+        logger.exception("Ошибка анализа %s: %s", symbol, exc)
+    finally:
+        IN_PROGRESS.discard(symbol)
+
+
+_SYMBOL_RE = re.compile(r"^[A-Z0-9]{2,20}-USDT$")
+_WS_CHUNK_SIZE = 150  # BingX allows up to 200 topics per connection.
+_WS_SUB_BATCH = 100
+
+
+async def _socket_loop(
+    session: aiohttp.ClientSession,
+    symbols: list[str],
+    ctx: AppContext,
+) -> None:
+    """Maintain one WebSocket connection with automatic reconnects."""
+    subscribe_msgs = [
+        {"id": str(uuid.uuid4()), "reqType": "sub", "dataType": f"{sym}@lastPrice"}
+        for sym in symbols
+    ]
+    allowed = set(symbols)
+
+    async def on_pump(symbol: str, change: float) -> None:
+        await process_symbol_wrapper(session, symbol, change, ctx)
+
+    while True:
+        try:
+            async with websockets.connect(
+                BINGX_WS_URL,
+                max_size=2**24,
+                ping_interval=None,
+                ping_timeout=None,
+                close_timeout=5,
+            ) as ws:
+                logger.info(
+                    "Подключено к BingX WebSocket (%s символов в канале)",
+                    len(symbols),
+                )
+                for i in range(0, len(subscribe_msgs), _WS_SUB_BATCH):
+                    for msg in subscribe_msgs[i:i + _WS_SUB_BATCH]:
+                        await ws.send(json.dumps(msg))
+                    await asyncio.sleep(0.3)
+
+                async for message in ws:
+                    if isinstance(message, bytes):
+                        try:
+                            message = gzip.decompress(message).decode("utf-8")
+                        except Exception:
+                            try:
+                                message = message.decode("utf-8")
+                            except UnicodeDecodeError:
+                                continue
+
+                    # Always answer the application-level heartbeat, even when
+                    # monitoring is stopped, otherwise BingX may close the socket.
+                    if message == "Ping":
+                        await ws.send("Pong")
+                        continue
+
+                    try:
+                        data = json.loads(message)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(data, dict):
+                        continue
+
+                    if "dataType" not in data:
+                        if data.get("code") not in (0, None):
+                            logger.warning("WebSocket error: %s", data)
+                        continue
+
+                    data_type = str(data.get("dataType", ""))
+                    if "@lastPrice" not in data_type:
+                        continue
+
+                    symbol = data_type.split("@", 1)[0]
+                    if symbol not in allowed or not _SYMBOL_RE.fullmatch(symbol):
+                        continue
+
+                    payload = data.get("data")
+                    if isinstance(payload, list):
+                        payload = payload[0] if payload else None
+                    try:
+                        price = float(payload["c"])
+                    except (KeyError, TypeError, ValueError, IndexError):
+                        continue
+
+                    ctx.tracker.update_price(symbol, price)
+                    if ctx.state.running:
+                        detect_pump(symbol, price, on_pump)
+
+        except asyncio.CancelledError:
+            raise
+        except (ConnectionClosed, OSError) as exc:
+            logger.warning(
+                "Связь потеряна (%s символов): %s. Переподключение...",
+                len(symbols),
+                exc,
+            )
+            await asyncio.sleep(3)
+        except Exception as exc:
+            logger.error("Ошибка WebSocket: %s", exc, exc_info=True)
+            await asyncio.sleep(10)
+
+
+async def websocket_listener(session, symbols: list[str], ctx: AppContext) -> None:
+    """Split symbols into channels and run all of them concurrently.
+
+    The previous version put every symbol into a single connection.  BingX
+    accepts at most ~200 topics per socket, so with a lower volume filter a
+    large part of the market silently stopped being monitored.
+    """
+    chunks = [
+        symbols[i:i + _WS_CHUNK_SIZE]
+        for i in range(0, len(symbols), _WS_CHUNK_SIZE)
+    ]
+    if len(chunks) > 1:
+        logger.info(
+            "Символов %s: открываю %s WebSocket-каналов по %s",
+            len(symbols),
+            len(chunks),
+            _WS_CHUNK_SIZE,
+        )
+
+    tasks = [
+        asyncio.create_task(_socket_loop(session, chunk, ctx))
+        for chunk in chunks
+    ]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def monitor_active_signals(
+    session, ctx: AppContext, interval_sec: int = 30
+) -> None:
+    """Fill gaps in lastPrice tracking with finished 1m candles."""
+    while True:
+        await asyncio.sleep(interval_sec)
+        if not ctx.tracker.active_signals:
+            continue
+
+        now_ms = time.time() * 1000
+        for symbol in list(ctx.tracker.active_signals):
+            sig = ctx.tracker.active_signals.get(symbol)
+            if not sig:
+                continue
+            try:
+                df = await get_klines(session, symbol, "1m", 5)
+                if df is None:
+                    continue
+                for _, row in df.iterrows():
+                    candle_time = int(row["time"])
+                    if candle_time + 60_000 > now_ms:
+                        continue  # still forming
+                    if candle_time <= int(sig.get("last_kline_time", 0)):
+                        continue
+                    ctx.tracker.update_candle(
+                        symbol,
+                        float(row["open"]),
+                        float(row["high"]),
+                        float(row["low"]),
+                        float(row["close"]),
+                        candle_time,
+                    )
+                    if not ctx.tracker.has_active_signal(symbol):
+                        break
+            except Exception as exc:
+                logger.exception("Ошибка мониторинга %s: %s", symbol, exc)
+
+
+async def expiry_loop(ctx: AppContext, interval_sec: int = 300) -> None:
+    while True:
+        await asyncio.sleep(interval_sec)
+        try:
+            ctx.tracker.expire_stale()
+        except Exception as exc:
+            logger.exception("Ошибка expiry_loop: %s", exc)
+
+
+async def reconcile_active_signals(session, ctx: AppContext) -> None:
+    """Replay 1m candles since entry for signals restored from disk."""
+    if not ctx.tracker.active_signals:
+        return
+
+    logger.info(
+        "Сверка %s восстановленных сигналов с 1m-свечами...",
+        len(ctx.tracker.active_signals),
+    )
+    now_ms = time.time() * 1000
+    for symbol in list(ctx.tracker.active_signals):
+        sig = ctx.tracker.active_signals.get(symbol)
+        if not sig:
+            continue
+        opened_ms = int(sig["opened_at"].timestamp() * 1000)
+        try:
+            df = await get_klines(
+                session,
+                symbol,
+                "1m",
+                1000,
+                start_time=opened_ms,
+            )
+            if df is None:
+                continue
+            for _, row in df.iterrows():
+                candle_time = int(row["time"])
+                if candle_time < opened_ms:
+                    continue
+                if candle_time + 60_000 > now_ms:
+                    continue
+                if candle_time <= int(sig.get("last_kline_time", 0)):
+                    continue
+                ctx.tracker.update_candle(
+                    symbol,
+                    float(row["open"]),
+                    float(row["high"]),
+                    float(row["low"]),
+                    float(row["close"]),
+                    candle_time,
+                )
+                if not ctx.tracker.has_active_signal(symbol):
+                    break
+        except Exception as exc:
+            logger.exception("Ошибка сверки %s: %s", symbol, exc)
+
+    ctx.tracker.expire_stale()
+    logger.info("Сверка завершена: %s", ctx.tracker.describe_active())

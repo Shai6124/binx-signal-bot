@@ -1,0 +1,30 @@
+# Render Blueprint: бэктест-сигнальный бот.
+# Секреты (TELEGRAM_TOKEN, USER_ID, WEB_URL) вводятся в дашборде Render,
+# а не хранятся в репозитории (sync: false).
+services:
+  - type: web
+    name: binx-signal-bot
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    envVars:
+      - key: WEB_HOST
+        value: 0.0.0.0
+      - key: DISABLE_WEB
+        value: "false"
+      - key: SHADOW_MODE
+        value: "false"
+      - key: SIGNAL_JOURNAL
+        value: "true"
+      # Секреты — заполнить в дашборде:
+      - key: TELEGRAM_TOKEN
+        sync: false
+      - key: USER_ID
+        sync: false
+      # Публичный адрес сервиса, станет известен после создания:
+      # https://binx-signal-bot.onrender.com
+      - key: WEB_URL
+        sync: false
