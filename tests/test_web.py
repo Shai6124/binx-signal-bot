@@ -71,6 +71,34 @@ class WebChartTest(unittest.TestCase):
         response = self.client.get("/chart/BTC-USDT", params=bad)
         self.assertEqual(response.status_code, 400)
 
+    def test_chart_page_is_mobile_ready(self):
+        with patch(
+            "web.app._load_market",
+            new=AsyncMock(return_value=(CANDLES, 104.0)),
+        ):
+            response = self.client.get("/chart/BTC-USDT", params=LEVELS)
+        self.assertEqual(response.status_code, 200)
+        # PWA manifest + iOS home-screen icon + safe areas + rotation.
+        self.assertIn('rel="manifest"', response.text)
+        self.assertIn("apple-touch-icon", response.text)
+        self.assertIn("viewport-fit=cover", response.text)
+        self.assertIn("safe-area-inset-bottom", response.text)
+        self.assertIn("autoSize: true", response.text)
+
+    def test_manifest_is_served(self):
+        response = self.client.get("/static/manifest.webmanifest")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("standalone", response.text)
+        self.assertIn("icon-512.png", response.text)
+
+    def test_stats_endpoint_reports_web_url(self):
+        response = self.client.get("/api/stats")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertIn("web_url", payload)
+        self.assertIn("active", payload)
+        self.assertIn("server_time", payload)
+
 
 if __name__ == "__main__":
     unittest.main()

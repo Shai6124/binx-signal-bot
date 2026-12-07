@@ -18,6 +18,7 @@ from config import (
     TP1_CLOSE,
     TP2_CLOSE,
     TP3_CLOSE,
+    WEB_URL,
 )
 from core.api import get_klines, get_realtime_price
 from web.templates import HTML_TEMPLATE
@@ -187,5 +188,6 @@ async def api_stats():
         except Exception as exc:
             logger.warning("Не удалось прочитать active_signals.json: %s", exc)
     payload["active"] = active
+    payload["web_url"] = WEB_URL
     payload["server_time"] = int(time.time())
     return payload

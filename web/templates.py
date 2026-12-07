@@ -2,7 +2,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#131722">
+    <link rel="manifest" href="/static/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
     <title>График {symbol}</title>
     <script src="/static/lightweight-charts.standalone.production.js"></script>
     <script>
@@ -12,9 +15,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }}
     </script>
     <style>
-        body {{ background: #131722; color: #d1d4dc; font-family: Arial, sans-serif; margin: 0; padding: 10px; }}
+        body {{ background: #131722; color: #d1d4dc; font-family: Arial, sans-serif; margin: 0; padding: 10px;
+               padding-left: max(10px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right));
+               padding-bottom: max(10px, env(safe-area-inset-bottom));
+               -webkit-tap-highlight-color: transparent; overscroll-behavior-y: contain; }}
         h2 {{ margin: 4px 0 8px; font-size: 18px; }}
-        #chart {{ width: 100%; height: 62vh; min-height: 320px; }}
+        #chart {{ width: 100%; height: 62vh; min-height: 320px; height: 62dvh; }}
         .info {{ background: #1e222d; padding: 12px; border-radius: 8px; margin-top: 10px; line-height: 1.6; font-size: 14px; }}
         .tp {{ color: #26a69a; }} .sl {{ color: #ef5350; }} .entry {{ color: #42a5f5; }}
         .muted {{ color: #787b86; font-size: 12px; }}
@@ -47,6 +53,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const REFRESH_MS = 5000;
 
         const chart = LightweightCharts.createChart(document.getElementById('chart'), {{
+            // autoSize follows the container, so rotating the phone or
+            // opening the split-screen keyboard keeps the chart full-width.
+            autoSize: true,
             layout: {{ backgroundColor: '#131722', textColor: '#d1d4dc' }},
             grid: {{ vertLines: {{ color: '#2a2e39' }}, horzLines: {{ color: '#2a2e39' }} }},
             rightPriceScale: {{ borderColor: '#2a2e39' }},
@@ -167,10 +176,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         setInterval(refresh, REFRESH_MS);
         document.addEventListener('visibilitychange', function () {{
             if (!document.hidden) refresh();
-        }});
-
-        window.addEventListener('resize', function () {{
-            chart.applyOptions({{ width: document.getElementById('chart').clientWidth }});
         }});
     </script>
 </body>

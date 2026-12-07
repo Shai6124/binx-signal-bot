@@ -1,0 +1,21 @@
+{
+    "name": "BingX Signal Bot",
+    "short_name": "BingX Bot",
+    "description": "Живые графики сигналов BingX Signal Bot",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#131722",
+    "theme_color": "#131722",
+    "icons": [
+        {
+            "src": "/static/icons/icon-192.png",
+            "sizes": "192x192",
+            "type": "image/png"
+        },
+        {
+            "src": "/static/icons/icon-512.png",
+            "sizes": "512x512",
+            "type": "image/png"
+        }
+    ]
+}
