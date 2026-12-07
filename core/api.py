@@ -4,9 +4,41 @@ import logging
 import aiohttp
 import pandas as pd
 
-from config import BINGX_BASE, MIN_VOLUME_USDT
+from config import BINGX_BASE, CROSS_CHECK_MAX_DIFF_PCT, MIN_VOLUME_USDT
 
 logger = logging.getLogger(__name__)
+
+BINANCE_TICKER_URL = "https://api.binance.com/api/v3/ticker/price"
+
+
+async def get_binance_price(session: aiohttp.ClientSession, symbol: str) -> float | None:
+    """Binance last price for the cross-exchange sanity check.
+
+    Returns None when the symbol is not listed on Binance (index/synthetic
+    tickers) or the request fails: a missing reference never blocks a signal.
+    """
+    if not symbol.endswith("-USDT"):
+        return None
+    mapping = symbol.replace("-USDT", "USDT")
+    try:
+        async with session.get(
+            BINANCE_TICKER_URL, params={"symbol": mapping}
+        ) as response:
+            if response.status != 200:
+                return None
+            payload = await response.json()
+            price = float(payload.get("price") or 0.0)
+            return price if price > 0 else None
+    except Exception as exc:
+        logger.debug("Binance price unavailable for %s: %s", symbol, exc)
+        return None
+
+
+def price_divergence_pct(real_price: float, ref_price: float) -> float:
+    """Absolute price difference in percent relative to the reference."""
+    if ref_price <= 0:
+        return 0.0
+    return abs(real_price - ref_price) / ref_price * 100.0
 
 
 async def get_all_tickers(session: aiohttp.ClientSession) -> dict[str, dict]:

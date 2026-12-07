@@ -94,6 +94,27 @@ def record_decision(
     _append(payload)
 
 
+def record_rejection(
+    symbol: str,
+    price: float,
+    reason: str,
+    detail: dict | None = None,
+) -> None:
+    """Persist a pre-analysis rejection (e.g. a false exchange-local pump)."""
+    if not SIGNAL_JOURNAL:
+        return
+    payload = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "event": "rejection",
+        "symbol": symbol,
+        "price": price,
+        "reason": reason,
+    }
+    if detail:
+        payload.update(detail)
+    _append(payload)
+
+
 def record_outcome(
     signal_id: str,
     symbol: str,

@@ -29,6 +29,7 @@ from config import (
     ATR_STOP_MULT,
     BINGX_WS_URL,
     CONCURRENCY,
+    CROSS_CHECK_MAX_DIFF_PCT,
     EXTRA_STRATEGIES,
     GLOBAL_SIGNAL_COOLDOWN_SEC,
     KLINE_LIMIT_15M,
@@ -48,8 +49,13 @@ from config import (
     TP3_ATR_MULT,
     TP3_CLOSE,
 )
-from core.api import get_klines, get_realtime_price
-from core.journal import record_decision
+from core.api import (
+    get_binance_price,
+    get_klines,
+    get_realtime_price,
+    price_divergence_pct,
+)
+from core.journal import record_decision, record_rejection
 from core.levels import LevelConfig, calculate_levels
 from core.pump_detector import detect_pump
 from core.rate_limiter import SignalRateLimiter
@@ -343,6 +349,31 @@ async def process_symbol_wrapper(
         real_price = await get_realtime_price(session, symbol)
         if real_price is None or real_price <= 0:
             return
+
+        # Anti-false-pump: a move that exists only on BingX (thin book,
+        # manipulation, data glitch) is not a market move.  Compare with
+        # Binance and reject the trigger on a large divergence.
+        if CROSS_CHECK_MAX_DIFF_PCT > 0:
+            ref_price = await get_binance_price(session, symbol)
+            diff_pct = price_divergence_pct(real_price, ref_price or 0.0)
+            if ref_price and diff_pct > CROSS_CHECK_MAX_DIFF_PCT:
+                record_rejection(
+                    symbol,
+                    real_price,
+                    "price_divergence",
+                    {
+                        "binance_price": ref_price,
+                        "diff_pct": round(diff_pct, 3),
+                    },
+                )
+                logger.info(
+                    "%s: движение только на BingX (расхождение с Binance "
+                    "%.2f%% > %.2f%%) — сигнал отменён",
+                    symbol,
+                    diff_pct,
+                    CROSS_CHECK_MAX_DIFF_PCT,
+                )
+                return
 
         # The last row is the live candle.  Update it for completeness, but all
         # indicator math below uses only closed candles.

@@ -184,6 +184,15 @@ RISK_PER_TRADE_PCT = _env_float("RISK_PER_TRADE_PCT", 1.0)
 LIQ_BUFFER = _env_float("LIQ_BUFFER", 1.5)
 
 # ---------------------------------------------------------------------------
+# Cross-exchange sanity check
+# ---------------------------------------------------------------------------
+# A pump that exists only on BingX (thin order book, manipulation, data
+# glitch) is not a real market move.  Each trigger is compared with the
+# Binance price; a difference above this percent rejects the signal.
+# 0 disables the check; symbols missing on Binance are never blocked.
+CROSS_CHECK_MAX_DIFF_PCT = _env_float("CROSS_CHECK_MAX_DIFF_PCT", 0.4)
+
+# ---------------------------------------------------------------------------
 # Shadow mode / signal DNA
 # ---------------------------------------------------------------------------
 # Shadow mode evaluates the full pipeline and logs would-be signals without
@@ -279,6 +288,8 @@ def validate_config(*, require_telegram: bool = True) -> None:
         problems.append("DEPOSIT_USDT не может быть отрицательным")
     if LIQ_BUFFER < 1:
         problems.append("LIQ_BUFFER должен быть >= 1")
+    if CROSS_CHECK_MAX_DIFF_PCT < 0:
+        problems.append("CROSS_CHECK_MAX_DIFF_PCT не может быть отрицательным")
     if MAX_SIGNALS_PER_HOUR <= 0:
         problems.append("MAX_SIGNALS_PER_HOUR должен быть > 0")
     if MAX_ACTIVE_SIGNALS <= 0:
