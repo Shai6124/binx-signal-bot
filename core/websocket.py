@@ -41,6 +41,7 @@ from config import (
     MAX_SIGNALS_PER_HOUR,
     MIN_RR_RATIO,
     PER_SYMBOL_COOLDOWN_MIN,
+    SHADOW_STRATEGIES,
     SHADOW_MODE,
     TP1_ATR_MULT,
     TP1_CLOSE,
@@ -138,6 +139,73 @@ def _in_pause_hours(now: datetime | None = None) -> bool:
     return hour in SIGNAL_PAUSE_HOURS_UTC
 
 
+def _trackers(ctx: AppContext) -> list:
+    """Main tracker plus the shadow tracker when the layer is enabled."""
+    trackers = [ctx.tracker]
+    if getattr(ctx, "shadow_tracker", None) is not None:
+        trackers.append(ctx.shadow_tracker)
+    return trackers
+
+
+async def _evaluate_shadow(
+    ctx: AppContext,
+    symbol: str,
+    df_5m,
+    candidate,
+    price: float,
+) -> None:
+    """Run candidate strategies virtually: no sends, separate stats.
+
+    Shadow trades live in their own tracker and journal their decisions
+    with a ``shadow:`` kind, so a week of live data tells whether the
+    candidate deserves promotion into real signals.
+    """
+    shadow = getattr(ctx, "shadow_tracker", None)
+    if shadow is None or not SHADOW_STRATEGIES:
+        return
+    if shadow.has_active_signal(symbol):
+        return
+    bias = candidate.bias
+    if bias not in ("UP", "DOWN"):
+        return
+    levels = candidate.levels
+    if not levels:
+        return
+    is_up = bias == "UP"
+    for name in SHADOW_STRATEGIES:
+        strategy = EXTRA_STRATEGIES_MAP.get(name)
+        if strategy is None:
+            continue
+        try:
+            setup = strategy.check_setup(df_5m, is_up)
+        except Exception as exc:
+            logger.warning("Тень %s упала на %s: %s", name, symbol, exc)
+            continue
+        if not setup:
+            continue
+        label = f"shadow:{name}"
+        if not shadow.add_signal(
+            symbol,
+            bias,
+            price,
+            float(levels["tp1"]),
+            float(levels["tp2"]),
+            float(levels["tp3"]),
+            float(levels["stop"]),
+            strategy=label,
+        ):
+            continue
+        logger.info(
+            "SHADOW %s: %s %s entry=%.8g (не отправлено, своя статистика)",
+            name,
+            symbol,
+            bias,
+            price,
+        )
+        record_decision(candidate, label, "shadow_ok", selected=True)
+        break
+
+
 def _smc_text(
     symbol: str,
     quick_change: float,
@@ -232,6 +300,7 @@ async def _send_and_track(
     levels: dict[str, float],
     quick_change: float,
     text: str,
+    strategy: str = "indicator",
 ) -> bool:
     if not ctx.state.running:
         return False
@@ -277,6 +346,7 @@ async def _send_and_track(
         levels["tp2"],
         levels["tp3"],
         levels["stop"],
+        strategy=strategy,
     )
     if not added:
         return False
@@ -408,6 +478,9 @@ async def process_symbol_wrapper(
             reason,
             selected=decision is not None,
         )
+        # Candidate strategies trade virtually on every trigger, even when
+        # the main pipeline already sent its own signal.
+        await _evaluate_shadow(ctx, symbol, df_5m, candidate, real_price)
         if decision:
             atr_value = float(
                 (decision.context or {}).get("atr") or 0.0
@@ -440,6 +513,7 @@ async def process_symbol_wrapper(
                 decision.levels,
                 quick_change,
                 text,
+                strategy=decision.kind,
             )
             # SMC is terminal even if the rate limiter rejects it, matching the
             # old flow.  An indicator signal may fall through to extras.
@@ -486,6 +560,7 @@ async def process_symbol_wrapper(
                         bias,
                         atr=atr_value,
                     ),
+                    strategy=f"extra:{strategy_name}",
                 )
                 if sent:
                     return
@@ -632,14 +707,15 @@ async def monitor_active_signals(
     """Fill gaps in lastPrice tracking with finished 1m candles."""
     while True:
         await asyncio.sleep(interval_sec)
-        if not ctx.tracker.active_signals:
+        trackers = _trackers(ctx)
+        symbols: set[str] = set()
+        for tracker in trackers:
+            symbols.update(tracker.active_signals)
+        if not symbols:
             continue
 
         now_ms = time.time() * 1000
-        for symbol in list(ctx.tracker.active_signals):
-            sig = ctx.tracker.active_signals.get(symbol)
-            if not sig:
-                continue
+        for symbol in sorted(symbols):
             try:
                 df = await get_klines(session, symbol, "1m", 5)
                 if df is None:
@@ -648,18 +724,20 @@ async def monitor_active_signals(
                     candle_time = int(row["time"])
                     if candle_time + 60_000 > now_ms:
                         continue  # still forming
-                    if candle_time <= int(sig.get("last_kline_time", 0)):
-                        continue
-                    ctx.tracker.update_candle(
-                        symbol,
-                        float(row["open"]),
-                        float(row["high"]),
-                        float(row["low"]),
-                        float(row["close"]),
-                        candle_time,
-                    )
-                    if not ctx.tracker.has_active_signal(symbol):
-                        break
+                    for tracker in trackers:
+                        sig = tracker.active_signals.get(symbol)
+                        if not sig:
+                            continue
+                        if candle_time <= int(sig.get("last_kline_time", 0)):
+                            continue
+                        tracker.update_candle(
+                            symbol,
+                            float(row["open"]),
+                            float(row["high"]),
+                            float(row["low"]),
+                            float(row["close"]),
+                            candle_time,
+                        )
             except Exception as exc:
                 logger.exception("Ошибка мониторинга %s: %s", symbol, exc)
 
@@ -667,27 +745,37 @@ async def monitor_active_signals(
 async def expiry_loop(ctx: AppContext, interval_sec: int = 300) -> None:
     while True:
         await asyncio.sleep(interval_sec)
-        try:
-            ctx.tracker.expire_stale()
-        except Exception as exc:
-            logger.exception("Ошибка expiry_loop: %s", exc)
+        for tracker in _trackers(ctx):
+            try:
+                tracker.expire_stale()
+            except Exception as exc:
+                logger.exception("Ошибка expiry_loop: %s", exc)
 
 
 async def reconcile_active_signals(session, ctx: AppContext) -> None:
     """Replay 1m candles since entry for signals restored from disk."""
-    if not ctx.tracker.active_signals:
+    trackers = _trackers(ctx)
+    symbols: set[str] = set()
+    for tracker in trackers:
+        symbols.update(tracker.active_signals)
+    if not symbols:
         return
 
     logger.info(
         "Сверка %s восстановленных сигналов с 1m-свечами...",
-        len(ctx.tracker.active_signals),
+        len(symbols),
     )
     now_ms = time.time() * 1000
-    for symbol in list(ctx.tracker.active_signals):
-        sig = ctx.tracker.active_signals.get(symbol)
-        if not sig:
+    for symbol in sorted(symbols):
+        opened_ms = 0
+        for tracker in trackers:
+            sig = tracker.active_signals.get(symbol)
+            if sig:
+                opened_ms = max(
+                    opened_ms, int(sig["opened_at"].timestamp() * 1000)
+                )
+        if not opened_ms:
             continue
-        opened_ms = int(sig["opened_at"].timestamp() * 1000)
         try:
             df = await get_klines(
                 session,
@@ -704,20 +792,23 @@ async def reconcile_active_signals(session, ctx: AppContext) -> None:
                     continue
                 if candle_time + 60_000 > now_ms:
                     continue
-                if candle_time <= int(sig.get("last_kline_time", 0)):
-                    continue
-                ctx.tracker.update_candle(
-                    symbol,
-                    float(row["open"]),
-                    float(row["high"]),
-                    float(row["low"]),
-                    float(row["close"]),
-                    candle_time,
-                )
-                if not ctx.tracker.has_active_signal(symbol):
-                    break
+                for tracker in trackers:
+                    sig = tracker.active_signals.get(symbol)
+                    if not sig:
+                        continue
+                    if candle_time <= int(sig.get("last_kline_time", 0)):
+                        continue
+                    tracker.update_candle(
+                        symbol,
+                        float(row["open"]),
+                        float(row["high"]),
+                        float(row["low"]),
+                        float(row["close"]),
+                        candle_time,
+                    )
         except Exception as exc:
             logger.exception("Ошибка сверки %s: %s", symbol, exc)
 
-    ctx.tracker.expire_stale()
-    logger.info("Сверка завершена: %s", ctx.tracker.describe_active())
+    for tracker in trackers:
+        tracker.expire_stale()
+        logger.info("Сверка завершена: %s", tracker.describe_active())

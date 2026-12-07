@@ -193,6 +193,57 @@ LIQ_BUFFER = _env_float("LIQ_BUFFER", 1.5)
 CROSS_CHECK_MAX_DIFF_PCT = _env_float("CROSS_CHECK_MAX_DIFF_PCT", 0.4)
 
 # ---------------------------------------------------------------------------
+# Shadow strategies (week-test layer)
+# ---------------------------------------------------------------------------
+# Candidate strategies are evaluated on every trigger and trade virtually in
+# a separate tracker: no Telegram messages, no main-epoch slots.  Their own
+# stats appear in /stats; decisions and outcomes go to the journal.
+# Empty string disables the layer.
+SHADOW_STRATEGIES = tuple(
+    item.strip().lower()
+    for item in _env_str(
+        "SHADOW_STRATEGIES", "bb_squeeze,rsi_divergence"
+    ).split(",")
+    if item.strip()
+)
+SHADOW_STATS_FILE = _env_path(
+    "SHADOW_STATS_FILE", BASE_DIR / "shadow_stats.json"
+)
+SHADOW_ACTIVE_FILE = _env_path(
+    "SHADOW_ACTIVE_FILE", BASE_DIR / "shadow_active.json"
+)
+
+# ---------------------------------------------------------------------------
+# Win-stop after TP2 (per-strategy trade management)
+# ---------------------------------------------------------------------------
+# After TP2 the stop trails to this fraction between entry and TP2
+# (0.5 = halfway = +1R lock on the remaining 20%).  0 disables.
+TP2_STOP_FRACTION = _env_float("TP2_STOP_FRACTION", 0.5)
+
+
+def resolve_exit_fractions(strategy: str) -> tuple:
+    """(tp1_stop_fraction, tp2_stop_fraction) for a strategy label.
+
+    Labels look like ``indicator``, ``smc``, ``extra:name``, ``shadow:name``.
+    Each kind can override the global default with its own env var, so a
+    week-test can give every strategy its own exit management.
+    """
+    kind = (strategy or "indicator").split(":", 1)[0]
+    tp1 = {
+        "indicator": _env_float("EXIT_TP1_STOP_INDICATOR", TP1_STOP_FRACTION),
+        "smc": _env_float("EXIT_TP1_STOP_SMC", TP1_STOP_FRACTION),
+        "extra": _env_float("EXIT_TP1_STOP_EXTRA", TP1_STOP_FRACTION),
+        "shadow": _env_float("EXIT_TP1_STOP_SHADOW", TP1_STOP_FRACTION),
+    }.get(kind, TP1_STOP_FRACTION)
+    tp2 = {
+        "indicator": _env_float("EXIT_TP2_STOP_INDICATOR", TP2_STOP_FRACTION),
+        "smc": _env_float("EXIT_TP2_STOP_SMC", TP2_STOP_FRACTION),
+        "extra": _env_float("EXIT_TP2_STOP_EXTRA", TP2_STOP_FRACTION),
+        "shadow": _env_float("EXIT_TP2_STOP_SHADOW", TP2_STOP_FRACTION),
+    }.get(kind, TP2_STOP_FRACTION)
+    return tp1, tp2
+
+# ---------------------------------------------------------------------------
 # Shadow mode / signal DNA
 # ---------------------------------------------------------------------------
 # Shadow mode evaluates the full pipeline and logs would-be signals without
@@ -290,6 +341,23 @@ def validate_config(*, require_telegram: bool = True) -> None:
         problems.append("LIQ_BUFFER должен быть >= 1")
     if CROSS_CHECK_MAX_DIFF_PCT < 0:
         problems.append("CROSS_CHECK_MAX_DIFF_PCT не может быть отрицательным")
+    if not (0.0 <= TP2_STOP_FRACTION <= 1.0):
+        problems.append("TP2_STOP_FRACTION должен быть в диапазоне 0..1")
+    if SHADOW_STRATEGIES:
+        try:
+            from strategies.registry import EXTRA_STRATEGIES_MAP
+        except Exception as exc:  # pragma: no cover - import guard
+            problems.append(f"Не удалось загрузить стратегии теней: {exc}")
+        else:
+            unknown = [
+                name
+                for name in SHADOW_STRATEGIES
+                if name not in EXTRA_STRATEGIES_MAP
+            ]
+            if unknown:
+                problems.append(
+                    "Неизвестные SHADOW_STRATEGIES: " + ", ".join(unknown)
+                )
     if MAX_SIGNALS_PER_HOUR <= 0:
         problems.append("MAX_SIGNALS_PER_HOUR должен быть > 0")
     if MAX_ACTIVE_SIGNALS <= 0:

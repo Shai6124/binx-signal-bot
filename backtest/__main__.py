@@ -110,6 +110,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--tp2-stop-fraction",
+        type=float,
+        default=None,
+        help="вин-стоп после TP2: 0 = выкл, 0.5 = середина вход→TP2",
+    )
+    parser.add_argument(
         "--no-journal",
         action="store_true",
         help="не писать signals.csv (быстрее и меньше файл)",
@@ -214,6 +220,10 @@ async def _run(args: argparse.Namespace) -> int:
         if not (0.0 <= args.tp1_stop_fraction <= 1.0):
             raise SystemExit("--tp1-stop-fraction должен быть в диапазоне 0..1")
         params_overrides["tp1_stop_fraction"] = args.tp1_stop_fraction
+    if args.tp2_stop_fraction is not None:
+        if not (0.0 <= args.tp2_stop_fraction <= 1.0):
+            raise SystemExit("--tp2-stop-fraction должен быть в диапазоне 0..1")
+        params_overrides["tp2_stop_fraction"] = args.tp2_stop_fraction
     if params_overrides:
         params = replace(params, **params_overrides)
 

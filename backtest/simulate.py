@@ -25,6 +25,7 @@ class SimulatedTrade:
     features: FeatureRow | None = None
     fractions: tuple[float, float, float] = (0.5, 0.3, 0.2)
     tp1_stop_fraction: float = 0.0
+    tp2_stop_fraction: float = 0.0
     entry_index: int = 0
     next_index: int = 0
     tp1_hit: bool = False
@@ -112,6 +113,16 @@ class SimulatedTrade:
                     )
                 else:
                     self.stop = self.entry
+            if name == "tp2" and self.tp2_stop_fraction > 0:
+                # Win-stop: after TP2 the stop trails towards TP2.  It only
+                # ever moves into profit, never back.
+                candidate = self.entry + self.tp2_stop_fraction * (
+                    self.tp2 - self.entry
+                )
+                if self.is_up:
+                    self.stop = max(self.stop, candidate)
+                else:
+                    self.stop = min(self.stop, candidate)
             if name == "tp3":
                 self._close("WIN", self.realized_r, time_ms, price)
                 return

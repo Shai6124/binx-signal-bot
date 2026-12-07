@@ -30,3 +30,6 @@ class AppContext:
     state: BotState
     user_id: int
     web_url: str
+    # Optional shadow tracker: candidate strategies trade virtually and
+    # never send anything; None when SHADOW_STRATEGIES is empty.
+    shadow_tracker: Any = None

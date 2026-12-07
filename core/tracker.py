@@ -14,7 +14,9 @@ from config import (
     TP1_CLOSE,
     TP1_STOP_FRACTION,
     TP2_CLOSE,
+    TP2_STOP_FRACTION,
     TP3_CLOSE,
+    resolve_exit_fractions,
 )
 from bot.formatting import (
     counts_line,
@@ -87,6 +89,7 @@ class SignalTracker:
     # ------------------------------------------------------------------
     def _load_stats(self) -> dict[str, Any]:
         stats = _new_stats()
+        strategies: dict[str, Any] = {}
         if os.path.exists(self.stats_file):
             try:
                 with open(self.stats_file, "r", encoding="utf-8") as f:
@@ -95,8 +98,24 @@ class SignalTracker:
                     stats.update(
                         {k: loaded[k] for k in _STATS_DEFAULTS if k in loaded}
                     )
+                    raw = loaded.get("strategies")
+                    if isinstance(raw, dict):
+                        for name, item in raw.items():
+                            if isinstance(item, dict):
+                                bucket = _new_stats()
+                                bucket.update(
+                                    {
+                                        key: item[key]
+                                        for key in _STATS_DEFAULTS
+                                        if key in item
+                                    }
+                                )
+                                strategies[str(name)] = bucket
             except Exception as exc:
                 logger.error("Ошибка загрузки статистики: %s", exc)
+        # Per-strategy PnL counters: every "indicator" (indicator / smc /
+        # optional strategies) tracks its own outcome mix.
+        self.strategy_stats = strategies
         return stats
 
     def _migrate_orphan_pending(self) -> None:
@@ -167,7 +186,9 @@ class SignalTracker:
                 pass
 
     def _save_stats(self) -> None:
-        self._atomic_write(self.stats_file, self.global_stats)
+        payload = dict(self.global_stats)
+        payload["strategies"] = self.strategy_stats
+        self._atomic_write(self.stats_file, payload)
 
     def _save_active(self) -> None:
         serializable = {
@@ -264,6 +285,17 @@ class SignalTracker:
 
         return {
             "id": sig.get("id") or uuid.uuid4().hex[:12],
+            "strategy": str(sig.get("strategy") or "indicator"),
+            "tp1_stop_fraction": float(
+                sig.get("tp1_stop_fraction")
+                if sig.get("tp1_stop_fraction") is not None
+                else resolve_exit_fractions(str(sig.get("strategy") or ""))[0]
+            ),
+            "tp2_stop_fraction": float(
+                sig.get("tp2_stop_fraction")
+                if sig.get("tp2_stop_fraction") is not None
+                else resolve_exit_fractions(str(sig.get("strategy") or ""))[1]
+            ),
             "direction": direction,
             "entry": entry,
             "stop": stop,
@@ -303,6 +335,15 @@ class SignalTracker:
     # ------------------------------------------------------------------
     # Signals
     # ------------------------------------------------------------------
+    def _strategy_bucket(self, strategy: str) -> dict[str, Any]:
+        """Counters of one strategy; created on first use."""
+        name = strategy or "indicator"
+        bucket = self.strategy_stats.get(name)
+        if bucket is None:
+            bucket = _new_stats()
+            self.strategy_stats[name] = bucket
+        return bucket
+
     def has_active_signal(self, symbol: str) -> bool:
         return symbol in self.active_signals
 
@@ -319,6 +360,7 @@ class SignalTracker:
         tp2: float,
         tp3: float,
         stop: float,
+        strategy: str = "indicator",
     ) -> bool:
         if self.has_active_signal(symbol):
             return False
@@ -353,8 +395,12 @@ class SignalTracker:
             return False
 
         now = datetime.now()
+        tp1_stop_fraction, tp2_stop_fraction = resolve_exit_fractions(strategy)
         signal = {
             "id": uuid.uuid4().hex[:12],
+            "strategy": strategy or "indicator",
+            "tp1_stop_fraction": tp1_stop_fraction,
+            "tp2_stop_fraction": tp2_stop_fraction,
             "direction": direction,
             "entry": entry,
             "stop": stop,
@@ -378,6 +424,9 @@ class SignalTracker:
         }
 
         self.active_signals[symbol] = signal
+        bucket = self._strategy_bucket(signal["strategy"])
+        bucket["total"] += 1
+        bucket["pending"] += 1
         self.global_stats["total"] += 1
         self.global_stats["pending"] += 1
         self.session_stats["total"] += 1
@@ -400,6 +449,9 @@ class SignalTracker:
         sig = self.active_signals.pop(symbol, None)
         if not sig:
             return False
+        bucket = self._strategy_bucket(str(sig.get("strategy") or "indicator"))
+        bucket["total"] = max(0, int(bucket["total"]) - 1)
+        bucket["pending"] = max(0, int(bucket["pending"]) - 1)
         self.global_stats["total"] = max(0, int(self.global_stats["total"]) - 1)
         self.global_stats["pending"] = max(
             0, int(self.global_stats["pending"]) - 1
@@ -531,12 +583,32 @@ class SignalTracker:
                 # towards TP1.  The formula works for both directions: for
                 # a short TP1 < entry, so the stop moves into profit.
                 entry = float(sig["entry"])
-                if TP1_STOP_FRACTION > 0:
-                    sig["stop"] = entry + TP1_STOP_FRACTION * (
+                tp1_frac = float(
+                    sig.get("tp1_stop_fraction", TP1_STOP_FRACTION)
+                )
+                if tp1_frac > 0:
+                    sig["stop"] = entry + tp1_frac * (
                         float(sig["tp1"]) - entry
                     )
                 else:
                     sig["stop"] = entry
+
+            if hit_key == "tp2_hit":
+                # Win-stop: after TP2 the stop trails towards TP2, locking
+                # profit on the remaining fraction.  Only ever moves the
+                # stop into profit, never back.
+                entry = float(sig["entry"])
+                tp2_frac = float(
+                    sig.get("tp2_stop_fraction") or TP2_STOP_FRACTION
+                )
+                if tp2_frac > 0:
+                    candidate = entry + tp2_frac * (
+                        float(sig["tp2"]) - entry
+                    )
+                    if is_up and candidate > float(sig["stop"]):
+                        sig["stop"] = candidate
+                    elif not is_up and candidate < float(sig["stop"]):
+                        sig["stop"] = candidate
 
             if hit_key == "tp3_hit":
                 self._close_signal(sig, "WIN", float(sig["realized_r"]))
@@ -588,6 +660,7 @@ class SignalTracker:
             status,
             float(pnl_r),
             float(sig.get("entry", 0.0)),
+            strategy=str(sig.get("strategy") or ""),
         )
 
         # Active signals opened before /start belong to the previous session
@@ -611,6 +684,25 @@ class SignalTracker:
                 0, int(self.session_stats.get("pending", 0)) - 1
             )
             self.session_stats["total_pnl_r"] += float(pnl_r)
+
+        # Per-strategy counters: the week-test verdict table.
+        strategy_bucket = self._strategy_bucket(
+            str(sig.get("strategy") or "indicator")
+        )
+        if status == "WIN":
+            strategy_bucket["win"] += 1
+        elif status == "LOSS":
+            strategy_bucket["loss"] += 1
+        elif status == "BE":
+            strategy_bucket["be"] += 1
+        elif status == "EXPIRED":
+            strategy_bucket["expired"] += 1
+        strategy_bucket["pending"] = max(
+            0, int(strategy_bucket.get("pending", 0)) - 1
+        )
+        strategy_bucket["total_pnl_r"] = (
+            float(strategy_bucket.get("total_pnl_r", 0.0)) + float(pnl_r)
+        )
 
         if status == "WIN":
             self.global_stats["win"] += 1
@@ -661,6 +753,24 @@ class SignalTracker:
         self.session_stats = _new_stats()
         self.session_started_at = datetime.now()
 
+    def strategy_table_text(self) -> str:
+        """Compact per-strategy table, reused by /stats and the shadow block."""
+        if not self.strategy_stats:
+            return "пока пусто"
+        width = max(len(name) for name in self.strategy_stats)
+        rows = [
+            f"{'стратегия':<{width}}  сд  ✅  ❌  ⚖️  ⌛  ⏳  PnL"
+        ]
+        for name, bucket in sorted(self.strategy_stats.items()):
+            rows.append(
+                f"{name:<{width}}  {bucket['total']:>2}  "
+                f"{bucket['win']:>2}  {bucket['loss']:>2}  "
+                f"{bucket['be']:>2}  {bucket['expired']:>2}  "
+                f"{bucket['pending']:>2}  "
+                f"{bucket['total_pnl_r']:+.2f}R"
+            )
+        return "<code>" + "\n".join(rows) + "</code>"
+
     def get_stats_text(self, session_start_time: datetime) -> str:
         def block(stats: dict) -> str:
             decided = stats["win"] + stats["loss"]
@@ -686,17 +796,24 @@ class SignalTracker:
                 ]
             )
 
-        return "\n".join(
-            [
-                "📊 <b>СТАТИСТИКА</b>",
+        parts = [
+            "📊 <b>СТАТИСТИКА</b>",
+            "",
+            f"<b>За всё время</b>\n{block(self.global_stats)}",
+            "",
+            "<b>Сессия</b> "
+            f"({session_start_time.strftime('%d.%m %H:%M')})\n"
+            f"{block(self.session_stats)}",
+        ]
+
+        if self.strategy_stats:
+            parts += [
                 "",
-                f"<b>За всё время</b>\n{block(self.global_stats)}",
-                "",
-                "<b>Сессия</b> "
-                f"({session_start_time.strftime('%d.%m %H:%M')})\n"
-                f"{block(self.session_stats)}",
+                "<b>По стратегиям</b>",
+                self.strategy_table_text(),
             ]
-        )
+
+        return "\n".join(parts)
 
     def describe_active(self) -> str:
         """Plain text (also used in logs): no HTML entities here."""

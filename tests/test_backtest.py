@@ -26,6 +26,20 @@ def make_trade(**overrides) -> SimulatedTrade:
 
 
 class SimulatedTradeTest(unittest.TestCase):
+    def test_tp2_win_stop_in_simulator(self):
+        trade = make_trade(
+            tp1_stop_fraction=0.5, tp2_stop_fraction=0.5
+        )
+        # entry 100, tp1 102.25, tp2 103.0, risk 1.5
+        trade.process_candle(100.0, 103.0, 99.9, 102.8, 1_700_000_000_000, 1_700_000_300_000)
+        self.assertTrue(trade.tp2_hit)
+        self.assertAlmostEqual(trade.stop, 101.5)  # midpoint entry->TP2
+        self.assertAlmostEqual(trade.realized_r, 1.35)
+        trade.process_candle(102.0, 102.0, 101.0, 101.3, 1_700_000_300_000, 1_700_000_600_000)
+        self.assertEqual(trade.status, "BE")
+        # 1.35 realized + remaining 20% closed at 101.5 (+0.2R)
+        self.assertAlmostEqual(trade.pnl_r, 1.55)
+
     def test_tp1_then_midpoint_stop(self):
         # New default: after TP1 the stop trails halfway entry→TP1, so a
         # rescued trade banks +1.125R instead of +0.75R.

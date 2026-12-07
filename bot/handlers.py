@@ -14,7 +14,14 @@ class OwnerFilter(BaseFilter):
         return bool(user and user.id == self.user_id)
 
 
-def register_handlers(dp, tracker, reset_pump_detector_func, state, user_id: int):
+def register_handlers(
+    dp,
+    tracker,
+    reset_pump_detector_func,
+    state,
+    user_id: int,
+    shadow_tracker=None,
+):
     owner = OwnerFilter(user_id)
     dp.message.filter(owner)
     dp.callback_query.filter(owner)
@@ -36,10 +43,19 @@ def register_handlers(dp, tracker, reset_pump_detector_func, state, user_id: int
             reply_markup=keyboard,
         )
 
+    async def _stats_text() -> str:
+        text = tracker.get_stats_text(state.session_start)
+        if shadow_tracker is not None:
+            text += (
+                "\n\n🧪 <b>Тени-стратегии</b> (виртуально, не отправляются):\n"
+                + shadow_tracker.strategy_table_text()
+            )
+        return text
+
     @dp.message(Command("stats"))
     async def cmd_stats(message: types.Message):
         await message.answer(
-            tracker.get_stats_text(state.session_start),
+            await _stats_text(),
             parse_mode="HTML",
         )
 
@@ -64,7 +80,7 @@ def register_handlers(dp, tracker, reset_pump_detector_func, state, user_id: int
     @dp.callback_query(lambda c: c.data == "stats")
     async def cb_stats(callback: CallbackQuery):
         await callback.message.answer(
-            tracker.get_stats_text(state.session_start),
+            await _stats_text(),
             parse_mode="HTML",
         )
         await callback.answer()

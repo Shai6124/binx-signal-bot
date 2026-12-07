@@ -28,6 +28,7 @@ from config import (
     TP1_CLOSE,
     TP1_STOP_FRACTION,
     TP2_CLOSE,
+    TP2_STOP_FRACTION,
     TP3_CLOSE,
     TRIGGER_COOLDOWN_SEC,
 )
@@ -141,6 +142,7 @@ class BacktestParams:
     feature_max_entry_atr: float = 1.5
     feature_max_risk_pct: float = 10.0
     tp1_stop_fraction: float = TP1_STOP_FRACTION
+    tp2_stop_fraction: float = TP2_STOP_FRACTION
 
     @property
     def outcome_step_ms(self) -> int:
@@ -625,6 +627,7 @@ def simulate(
                 features=row,
                 fractions=params.tp_fractions,
                 tp1_stop_fraction=params.tp1_stop_fraction,
+                tp2_stop_fraction=params.tp2_stop_fraction,
                 entry_index=trigger.outcome_index,
                 next_index=trigger.outcome_index + 1,
             )

@@ -18,6 +18,9 @@ from config import (
     BASE_DIR,
     DISABLE_WEB,
     PORT,
+    SHADOW_ACTIVE_FILE,
+    SHADOW_STATS_FILE,
+    SHADOW_STRATEGIES,
     TELEGRAM_TOKEN,
     USER_ID,
     WEB_HOST,
@@ -129,6 +132,18 @@ async def run() -> None:
     # SignalTracker must be created before handlers: it restores open trades
     # from disk and fixes the old "55 pending forever" statistics.
     tracker = SignalTracker()
+    shadow_tracker = None
+    if SHADOW_STRATEGIES:
+        # Candidate strategies trade virtually in a separate tracker:
+        # no Telegram messages, their own stats/journal/files.
+        shadow_tracker = SignalTracker(
+            stats_file=str(SHADOW_STATS_FILE),
+            active_file=str(SHADOW_ACTIVE_FILE),
+        )
+        logger.info(
+            "Тени-стратегии (виртуально, без отправки): %s",
+            ", ".join(SHADOW_STRATEGIES),
+        )
     state = BotState()
     bot = Bot(
         TELEGRAM_TOKEN,
@@ -141,8 +156,12 @@ async def run() -> None:
         state=state,
         user_id=int(USER_ID),  # validate_config guarantees this is not None
         web_url="" if DISABLE_WEB else WEB_URL,
+        shadow_tracker=shadow_tracker,
     )
-    register_handlers(dp, tracker, reset_pump_detector, state, ctx.user_id)
+    register_handlers(
+        dp, tracker, reset_pump_detector, state, ctx.user_id,
+        shadow_tracker=shadow_tracker,
+    )
 
     def _tracker_notify(text: str) -> None:
         """Schedule a tracker follow-up without blocking the pipeline."""

@@ -21,9 +21,9 @@ class TrackerTest(unittest.TestCase):
             active_file=str(self.active_file),
         )
 
-    def _add(self, direction="UP", entry=100.0, stop=97.0, tp1=104.5, tp2=106.0, tp3=107.5):
+    def _add(self, direction="UP", entry=100.0, stop=97.0, tp1=104.5, tp2=106.0, tp3=107.5, strategy="indicator"):
         return self.tracker.add_signal(
-            "BTC-USDT", direction, entry, tp1, tp2, tp3, stop
+            "BTC-USDT", direction, entry, tp1, tp2, tp3, stop, strategy=strategy
         )
 
     def test_single_tick_to_tp3_counts_all_partials(self):
@@ -138,7 +138,9 @@ class TrackerTest(unittest.TestCase):
 
         import core.tracker as tracker_module
 
-        with patch.object(tracker_module, "TP1_STOP_FRACTION", 0.0):
+        with patch.object(
+            tracker_module, "resolve_exit_fractions", lambda s: (0.0, 0.0)
+        ):
             self.assertTrue(self._add())
             self.tracker.update_price("BTC-USDT", 104.5)
             self.assertEqual(
@@ -184,6 +186,92 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(self.tracker.expire_stale(), 1)
         self.assertEqual(self.tracker.global_stats["expired"], 1)
         self.assertEqual(self.tracker.global_stats["pending"], 0)
+
+    def test_tp2_win_stop_locks_profit(self):
+        # After TP1+TP2 the stop trails to the midpoint entry->TP2 (103),
+        # so the remaining 20% banks +1R on top of the realized 1.35R.
+        self.assertTrue(self._add())
+        self.tracker.update_price("BTC-USDT", 106.0)  # TP1 + TP2 in one tick
+        self.assertAlmostEqual(
+            self.tracker.active_signals["BTC-USDT"]["stop"], 103.0
+        )
+        self.tracker.update_price("BTC-USDT", 102.5)
+        self.assertEqual(self.tracker.global_stats["be"], 1)
+        self.assertAlmostEqual(self.tracker.global_stats["total_pnl_r"], 1.55)
+
+    def test_tp2_win_stop_can_be_disabled(self):
+        from unittest.mock import patch
+
+        import core.tracker as tracker_module
+
+        with patch.object(tracker_module, "TP2_STOP_FRACTION", 0.0):
+            with patch.object(
+                tracker_module, "resolve_exit_fractions",
+                lambda s: (0.5, 0.0),
+            ):
+                self.assertTrue(self._add())
+                self.tracker.update_price("BTC-USDT", 106.0)
+                # Stop stays at the TP1 trail (102.25), no TP2 win-stop.
+                self.assertAlmostEqual(
+                    self.tracker.active_signals["BTC-USDT"]["stop"], 102.25
+                )
+
+    def test_shadow_strategy_bucket(self):
+        self.assertTrue(
+            self.tracker.add_signal(
+                "BTC-USDT", "UP", 100.0, 104.5, 106.0, 107.5, 97.0,
+                strategy="shadow:bb_squeeze",
+            )
+        )
+        self.tracker.update_price("BTC-USDT", 107.5)
+        bucket = self.tracker.strategy_stats["shadow:bb_squeeze"]
+        self.assertEqual(bucket["win"], 1)
+        self.assertAlmostEqual(bucket["total_pnl_r"], 1.85)
+
+    def test_per_strategy_counters(self):
+        self.assertTrue(self._add())  # default -> indicator
+        self.tracker.update_price("BTC-USDT", 107.5)  # WIN
+        self.assertTrue(
+            self.tracker.add_signal(
+                "ETH-USDT", "DOWN", 100.0, 95.5, 94.0, 92.5, 103.0,
+                strategy="smc",
+            )
+        )
+        self.tracker.update_price("ETH-USDT", 103.5)  # LOSS: stop above
+
+        indicator = self.tracker.strategy_stats["indicator"]
+        smc = self.tracker.strategy_stats["smc"]
+        self.assertEqual(indicator["win"], 1)
+        self.assertAlmostEqual(indicator["total_pnl_r"], 1.85)
+        self.assertEqual(smc["loss"], 1)
+        self.assertAlmostEqual(smc["total_pnl_r"], -1.0)
+        # Globals still aggregate everything.
+        self.assertEqual(self.tracker.global_stats["win"], 1)
+        self.assertEqual(self.tracker.global_stats["loss"], 1)
+
+    def test_strategy_stats_survive_restart(self):
+        self.assertTrue(
+            self.tracker.add_signal(
+                "BTC-USDT", "UP", 100.0, 104.5, 106.0, 107.5, 97.0,
+                strategy="smc",
+            )
+        )
+        self.tracker.update_price("BTC-USDT", 107.5)
+
+        restored = SignalTracker(
+            stats_file=str(self.stats_file),
+            active_file=str(self.active_file),
+        )
+        self.assertIn("smc", restored.strategy_stats)
+        self.assertEqual(restored.strategy_stats["smc"]["win"], 1)
+
+    def test_stats_text_contains_strategy_table(self):
+        self.assertTrue(self._add(strategy="indicator"))
+        self.tracker.update_price("BTC-USDT", 107.5)
+        text = self.tracker.get_stats_text(self.tracker.session_started_at)
+        self.assertIn("По стратегиям", text)
+        self.assertIn("indicator", text)
+        self.assertIn("+1.85R", text)
 
     def test_invalid_levels_rejected(self):
         self.assertFalse(self._add(tp1=99.0))

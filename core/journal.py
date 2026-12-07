@@ -122,18 +122,19 @@ def record_outcome(
     status: str,
     pnl_r: float,
     entry: float,
+    strategy: str = "",
 ) -> None:
     if not SIGNAL_JOURNAL:
         return
-    _append(
-        {
-            "ts": datetime.now(timezone.utc).isoformat(),
-            "event": "outcome",
-            "signal_id": signal_id,
-            "symbol": symbol,
-            "direction": direction,
-            "status": status,
-            "pnl_r": round(float(pnl_r), 6),
-            "entry": entry,
-        }
-    )
+    payload = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "event": "outcome",
+        "signal_id": signal_id,
+        "symbol": symbol,
+        "direction": direction,
+        "strategy": strategy,
+        "status": status,
+        "pnl_r": round(float(pnl_r), 6),
+        "entry": entry,
+    }
+    _append(payload)
