@@ -193,6 +193,14 @@ LIQ_BUFFER = _env_float("LIQ_BUFFER", 1.5)
 CROSS_CHECK_MAX_DIFF_PCT = _env_float("CROSS_CHECK_MAX_DIFF_PCT", 0.4)
 
 # ---------------------------------------------------------------------------
+# Daily digest
+# ---------------------------------------------------------------------------
+# At this UTC hour the bot sends the owner a Telegram digest: epoch summary,
+# per-strategy table, shadow progress and the cumulative R curve as a photo.
+# 21:00 MSK = 18:00 UTC.  Set to -1 to disable.
+DIGEST_HOUR_UTC = _env_int("DIGEST_HOUR_UTC", 18)
+
+# ---------------------------------------------------------------------------
 # Shadow strategies (week-test layer)
 # ---------------------------------------------------------------------------
 # Candidate strategies are evaluated on every trigger and trade virtually in
@@ -343,6 +351,8 @@ def validate_config(*, require_telegram: bool = True) -> None:
         problems.append("CROSS_CHECK_MAX_DIFF_PCT не может быть отрицательным")
     if not (0.0 <= TP2_STOP_FRACTION <= 1.0):
         problems.append("TP2_STOP_FRACTION должен быть в диапазоне 0..1")
+    if not (-1 <= DIGEST_HOUR_UTC <= 23):
+        problems.append("DIGEST_HOUR_UTC должен быть -1..23")
     if SHADOW_STRATEGIES:
         try:
             from strategies.registry import EXTRA_STRATEGIES_MAP

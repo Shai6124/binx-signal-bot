@@ -1,6 +1,8 @@
 import asyncio
 import logging
+import os
 import sys
+import tempfile
 import time
 from collections import deque
 from logging.handlers import RotatingFileHandler
@@ -12,10 +14,12 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.exceptions import TelegramUnauthorizedError
 from aiogram.types import BotCommand
+from datetime import datetime, timedelta, timezone
 
 from bot.handlers import register_handlers
 from config import (
     BASE_DIR,
+    DIGEST_HOUR_UTC,
     DISABLE_WEB,
     PORT,
     SHADOW_ACTIVE_FILE,
@@ -100,6 +104,63 @@ async def keep_alive() -> None:
             raise
         except Exception as exc:
             logger.warning("Keep-alive не прошёл: %s", exc)
+
+
+async def daily_digest(ctx) -> None:
+    """Evening Telegram digest: epoch summary + R-curve photo."""
+    from aiogram.types import FSInputFile
+
+    from bot.digest import build_equity_photo, load_outcomes
+
+    while True:
+        if DIGEST_HOUR_UTC < 0:
+            return
+        now = datetime.now(timezone.utc)
+        target = now.replace(
+            hour=DIGEST_HOUR_UTC, minute=0, second=0, microsecond=0
+        )
+        if target <= now:
+            target += timedelta(days=1)
+        await asyncio.sleep((target - now).total_seconds() + 60)
+        try:
+            text = ctx.tracker.get_stats_text(ctx.state.session_start)
+            if getattr(ctx, "shadow_tracker", None) is not None:
+                text += (
+                    "\n\n🧪 <b>Тени-стратегии</b> "
+                    "(виртуально, не отправляются):\n"
+                    + ctx.shadow_tracker.strategy_table_text()
+                )
+            await ctx.bot.send_message(
+                ctx.user_id,
+                "📬 <b>Ежедневная сводка</b>\n\n" + text,
+            )
+
+            outcomes = load_outcomes()
+            photo = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    suffix=".png", delete=False
+                ) as tmp:
+                    photo = build_equity_photo(outcomes, tmp.name)
+            except Exception as exc:
+                logger.warning("Не удалось построить кривую R: %s", exc)
+            if photo is not None:
+                try:
+                    await ctx.bot.send_photo(
+                        ctx.user_id,
+                        FSInputFile(str(photo)),
+                        caption="📈 Кривая эпохи (накопленный R)",
+                    )
+                finally:
+                    try:
+                        os.remove(str(photo))
+                    except OSError:
+                        pass
+            logger.info("Дайджест отправлен")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Не удалось отправить дайджест: %s", exc)
 
 
 async def _reconcile_then_monitor(
@@ -227,6 +288,9 @@ async def run() -> None:
                 asyncio.create_task(
                     _reconcile_then_monitor(session, ctx),
                     name="signal-monitor",
+                ),
+                asyncio.create_task(
+                    daily_digest(ctx), name="daily-digest"
                 ),
             ]
 
