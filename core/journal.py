@@ -20,6 +20,15 @@ def _rotate(path: Path) -> None:
         logger.debug("Не удалось ротировать журнал сигналов: %s", exc)
 
 
+def _session_name(hour: int) -> str:
+    """Trading session tag by UTC hour, for journal breakdowns."""
+    if 0 <= hour < 8:
+        return "asia"
+    if 8 <= hour < 14:
+        return "europe"
+    return "us"
+
+
 def _append(payload: dict) -> None:
     if not SIGNAL_JOURNAL:
         return
@@ -59,6 +68,7 @@ def record_decision(
             if isinstance(candidate.time, datetime)
             else str(candidate.time)
         ),
+        "session": _session_name(datetime.now(timezone.utc).hour),
         "symbol": candidate.symbol,
         "price": candidate.price,
         "bias": candidate.bias,

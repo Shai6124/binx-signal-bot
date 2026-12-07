@@ -9,7 +9,12 @@ the bot looks like one product instead of three handwriting styles.
 import html
 from datetime import datetime, timezone
 
-from config import TP1_STOP_FRACTION
+from config import (
+    DEPOSIT_USDT,
+    LIQ_BUFFER,
+    RISK_PER_TRADE_PCT,
+    TP1_STOP_FRACTION,
+)
 
 LONG_BADGE = "🟢 <b>LONG</b>"
 SHORT_BADGE = "🔴 <b>SHORT</b>"
@@ -105,6 +110,31 @@ def copy_line(symbol: str, bias: str, entry: float, levels: dict) -> str:
         f"E {fmt_price(entry)} SL {fmt_price(levels['stop'])} "
         f"TP {fmt_price(levels['tp1'])}/{fmt_price(levels['tp2'])}/"
         f"{fmt_price(levels['tp3'])}</pre>"
+    )
+
+
+def sizing_line(entry: float, levels: dict) -> str:
+    """Position sizing for manual copying; empty when DEPOSIT_USDT is unset.
+
+    Risk is defined by the position size, not the leverage: notional =
+    (deposit x risk%) / stop%.  The leverage is only chosen so that the
+    liquidation sits beyond the stop with LIQ_BUFFER headroom.
+    """
+    if DEPOSIT_USDT <= 0:
+        return ""
+    risk_pct = float(levels.get("risk_pct") or 0.0)
+    if risk_pct <= 0:
+        return ""
+    risk_usdt = DEPOSIT_USDT * RISK_PER_TRADE_PCT / 100.0
+    notional = risk_usdt * 100.0 / risk_pct
+    safe_lev = int(1.0 / (LIQ_BUFFER * risk_pct / 100.0))
+    safe_lev = max(1, min(safe_lev, 20))
+    margin = notional / safe_lev
+    return (
+        "💼 <code>"
+        f"Объём {fmt_price(notional)} USDT · {safe_lev}x · "
+        f"маржа {fmt_price(margin)} USDT · риск {RISK_PER_TRADE_PCT:.0f}% депозита"
+        "</code>"
     )
 
 

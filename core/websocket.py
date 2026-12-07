@@ -5,7 +5,7 @@ import logging
 import re
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import aiohttp
 import websockets
@@ -21,6 +21,7 @@ from bot.formatting import (
     score_bar,
     session_line,
     signal_header,
+    sizing_line,
     trade_plan,
 )
 from bot.notifications import send_signal
@@ -59,6 +60,7 @@ from core.signal_engine import (
     rejection_reason,
     select_signal,
 )
+from config import SIGNAL_PAUSE_HOURS_UTC
 from core.state import AppContext
 from strategies.registry import EXTRA_STRATEGIES_MAP
 
@@ -105,14 +107,29 @@ def _signal_tail(
     levels: dict[str, float],
     atr: float | None,
 ) -> list[str]:
-    """Shared post-plan block: copy line, entry window, time-stop hint."""
-    lines = [copy_line(symbol, bias, price, levels), ""]
+    """Shared post-plan block: copy line, sizing, entry window, hints."""
+    lines = [copy_line(symbol, bias, price, levels)]
+    sizing = sizing_line(price, levels)
+    if sizing:
+        lines.append(sizing)
+    lines.append("")
     window = entry_window_line(price, atr)
     if window:
         lines.append(window)
     lines.append(TIME_STOP_HINT)
     lines.append("")
     return lines
+
+
+def _in_pause_hours(now: datetime | None = None) -> bool:
+    """True during the historically negative UTC hours (Asia night + 13:00).
+
+    Only new entries are paused; active signals keep being tracked.
+    """
+    if not SIGNAL_PAUSE_HOURS_UTC:
+        return False
+    hour = (now or datetime.now(timezone.utc)).hour
+    return hour in SIGNAL_PAUSE_HOURS_UTC
 
 
 def _smc_text(
@@ -306,6 +323,13 @@ async def process_symbol_wrapper(
         ):
             return
         if ctx.tracker.active_count >= MAX_ACTIVE_SIGNALS:
+            return
+        if _in_pause_hours():
+            logger.debug(
+                "%s: анализ пропущен — пауза сессии (UTC %s)",
+                symbol,
+                sorted(SIGNAL_PAUSE_HOURS_UTC),
+            )
             return
 
         async with analysis_semaphore:

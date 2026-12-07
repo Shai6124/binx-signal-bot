@@ -8,10 +8,17 @@ from pathlib import Path
 
 import aiohttp
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from config import TP1_CLOSE, TP2_CLOSE, TP3_CLOSE
+from config import (
+    ACTIVE_SIGNALS_FILE,
+    SIGNAL_JOURNAL_FILE,
+    STATS_FILE,
+    TP1_CLOSE,
+    TP2_CLOSE,
+    TP3_CLOSE,
+)
 from core.api import get_klines, get_realtime_price
 from web.templates import HTML_TEMPLATE
 
@@ -136,3 +143,49 @@ async def health():
 @app.get("/health")
 async def health_alias():
     return {"status": "ok"}
+
+
+@app.get("/api/journal")
+async def api_journal():
+    """Download the signal-DNA journal (JSONL), so epochs are never lost."""
+    path = Path(SIGNAL_JOURNAL_FILE)
+    if not path.exists():
+        return Response(
+            content="", media_type="application/x-ndjson"
+        )
+    return FileResponse(
+        path,
+        media_type="application/x-ndjson",
+        filename="signal_journal.jsonl",
+    )
+
+
+@app.get("/api/stats")
+async def api_stats():
+    """Tracker counters + active signal count, readable without Telegram."""
+    payload: dict = {}
+    stats_path = Path(STATS_FILE)
+    if stats_path.exists():
+        try:
+            loaded = json.loads(stats_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                payload.update(loaded)
+        except Exception as exc:  # stats must never break the API
+            logger.warning("Не удалось прочитать stats.json: %s", exc)
+    active = 0
+    active_path = Path(ACTIVE_SIGNALS_FILE)
+    if active_path.exists():
+        try:
+            data = json.loads(active_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                active = sum(
+                    1
+                    for sig in data.values()
+                    if isinstance(sig, dict)
+                    and sig.get("status", "ACTIVE") == "ACTIVE"
+                )
+        except Exception as exc:
+            logger.warning("Не удалось прочитать active_signals.json: %s", exc)
+    payload["active"] = active
+    payload["server_time"] = int(time.time())
+    return payload

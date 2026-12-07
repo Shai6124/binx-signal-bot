@@ -146,6 +146,43 @@ PER_SYMBOL_COOLDOWN_MIN = _env_int("PER_SYMBOL_COOLDOWN_MIN", 30)
 GLOBAL_SIGNAL_COOLDOWN_SEC = _env_int("GLOBAL_SIGNAL_COOLDOWN_SEC", 60)
 MAX_SIGNALS_PER_HOUR = _env_int("MAX_SIGNALS_PER_HOUR", 10)
 
+
+def _parse_pause_hours(value: str) -> frozenset:
+    """Parse "2-5,13" into a set of UTC hours (empty string disables)."""
+    hours: set[int] = set()
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            try:
+                start, end = part.split("-", 1)
+                hours.update(range(int(start), int(end) + 1))
+            except ValueError:
+                continue
+        else:
+            try:
+                hours.add(int(part))
+            except ValueError:
+                continue
+    return frozenset(hour for hour in hours if 0 <= hour <= 23)
+
+
+# New signal analysis is paused during hours with a historically negative
+# edge: 02-05 UTC (dead Asia session) and 13:00 UTC (a toxic hour confirmed
+# in both the live journal and the 14-day backtest).  Active signals keep
+# being tracked during the pause; only new entries are blocked.
+SIGNAL_PAUSE_HOURS_UTC = _parse_pause_hours(
+    _env_str("SIGNAL_PAUSE_HOURS_UTC", "2-5,13")
+)
+
+# ---------------------------------------------------------------------------
+# Position sizing for manual copying (shown in signals; 0 hides the block)
+# ---------------------------------------------------------------------------
+DEPOSIT_USDT = _env_float("DEPOSIT_USDT", 0.0)
+RISK_PER_TRADE_PCT = _env_float("RISK_PER_TRADE_PCT", 1.0)
+LIQ_BUFFER = _env_float("LIQ_BUFFER", 1.5)
+
 # ---------------------------------------------------------------------------
 # Shadow mode / signal DNA
 # ---------------------------------------------------------------------------
@@ -236,6 +273,12 @@ def validate_config(*, require_telegram: bool = True) -> None:
         problems.append("SIGNAL_TTL_HOURS должен быть > 0")
     if not (0.0 <= TP1_STOP_FRACTION <= 1.0):
         problems.append("TP1_STOP_FRACTION должен быть в диапазоне 0..1")
+    if RISK_PER_TRADE_PCT <= 0 or RISK_PER_TRADE_PCT > 10:
+        problems.append("RISK_PER_TRADE_PCT должен быть в диапазоне 0..10")
+    if DEPOSIT_USDT < 0:
+        problems.append("DEPOSIT_USDT не может быть отрицательным")
+    if LIQ_BUFFER < 1:
+        problems.append("LIQ_BUFFER должен быть >= 1")
     if MAX_SIGNALS_PER_HOUR <= 0:
         problems.append("MAX_SIGNALS_PER_HOUR должен быть > 0")
     if MAX_ACTIVE_SIGNALS <= 0:
