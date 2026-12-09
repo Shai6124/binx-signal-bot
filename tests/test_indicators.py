@@ -38,7 +38,7 @@ class IndicatorStrategyTest(unittest.TestCase):
         result = check_indicator_strategy(make_trend(up=True), True)
         self.assertIsNotNone(result)
         self.assertGreaterEqual(result["score"], 6)
-        self.assertEqual(result["max_score"], 10)
+        self.assertEqual(result["max_score"], 9)
 
     def test_downtrend_scores_high_for_short(self):
         result = check_indicator_strategy(make_trend(up=False), False)

@@ -115,6 +115,7 @@ class FeatureRow:
     max_score: int
     smc_desc: str
     indicator_details: str
+    macd_ok: bool = False
 
     def context_missing(self) -> bool:
         return (
@@ -220,6 +221,7 @@ def features_from_candidate(
         max_score=max_score,
         smc_desc=smc_desc,
         indicator_details=details,
+        macd_ok=bool(indicator.get("macd_ok")) if indicator else False,
     )
 
 
@@ -263,12 +265,21 @@ def select_features(
 
     is_up = row.bias == "UP"
 
-    if config.use_smc and row.smc_ok and ob_near_values(
-        row.price,
-        row.ob_low,
-        row.ob_high,
-        row.atr,
-        config.max_ob_atr,
+    # SMC guard: a sweep/BOS in a weak, choppy trend (ADX below the
+    # threshold) is noise, not structure.  The live epoch showed all SMC
+    # losses entering at ADX 12-18 while the indicator path demanded 20+.
+    if (
+        config.use_smc
+        and row.smc_ok
+        and row.adx is not None
+        and row.adx >= config.min_adx
+        and ob_near_values(
+            row.price,
+            row.ob_low,
+            row.ob_high,
+            row.atr,
+            config.max_ob_atr,
+        )
     ):
         return "smc", "ok"
 
@@ -290,6 +301,10 @@ def select_features(
         and row.rsi < config.min_rsi_down
     ):
         return None, "rsi"
+    if not row.macd_ok:
+        # Combinatorics verdict: trades without MACD confirmation are net
+        # negative under every other component mix.  MACD is required.
+        return None, "macd"
     if row.score < config.score_threshold:
         return None, "score"
     return "indicator", "ok"

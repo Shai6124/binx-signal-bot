@@ -136,6 +136,10 @@ TP3_CLOSE = _env_float("TP3_CLOSE", 0.2)
 # The remaining position fraction is then closed at that stop price.
 TP1_STOP_FRACTION = _env_float("TP1_STOP_FRACTION", 0.5)
 
+# Volume component threshold: the score point fires only on a real burst.
+# Evidence: x1.5-2 spikes were net-zero, the edge starts at x2+.
+VOLUME_SPIKE_MIN = _env_float("VOLUME_SPIKE_MIN", 2.0)
+
 MIN_RR_RATIO = _env_float("MIN_RR_RATIO", 1.2)
 SIGNAL_TTL_HOURS = _env_float("SIGNAL_TTL_HOURS", 8)
 
@@ -148,7 +152,7 @@ MAX_SIGNALS_PER_HOUR = _env_int("MAX_SIGNALS_PER_HOUR", 10)
 
 
 def _parse_pause_hours(value: str) -> frozenset:
-    """Parse "2-5,13" into a set of UTC hours (empty string disables)."""
+    """Parse "2-5,13" / "22-8" into a set of UTC hours (empty disables)."""
     hours: set[int] = set()
     for part in value.split(","):
         part = part.strip()
@@ -157,9 +161,15 @@ def _parse_pause_hours(value: str) -> frozenset:
         if "-" in part:
             try:
                 start, end = part.split("-", 1)
-                hours.update(range(int(start), int(end) + 1))
+                start, end = int(start), int(end)
             except ValueError:
                 continue
+            if start <= end:
+                hours.update(range(start, end + 1))
+            else:
+                # Wrap around midnight, e.g. "22-8".
+                hours.update(range(start, 24))
+                hours.update(range(0, end + 1))
         else:
             try:
                 hours.add(int(part))
@@ -173,7 +183,7 @@ def _parse_pause_hours(value: str) -> frozenset:
 # in both the live journal and the 14-day backtest).  Active signals keep
 # being tracked during the pause; only new entries are blocked.
 SIGNAL_PAUSE_HOURS_UTC = _parse_pause_hours(
-    _env_str("SIGNAL_PAUSE_HOURS_UTC", "2-5,13")
+    _env_str("SIGNAL_PAUSE_HOURS_UTC", "22-8,13")
 )
 
 # ---------------------------------------------------------------------------
@@ -210,7 +220,8 @@ DIGEST_HOUR_UTC = _env_int("DIGEST_HOUR_UTC", 18)
 SHADOW_STRATEGIES = tuple(
     item.strip().lower()
     for item in _env_str(
-        "SHADOW_STRATEGIES", "bb_squeeze,rsi_divergence"
+        "SHADOW_STRATEGIES",
+        "bb_squeeze,rsi_divergence,trio_sniper,clean_trend,rsi2_pullback",
     ).split(",")
     if item.strip()
 )

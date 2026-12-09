@@ -26,7 +26,7 @@ class RegistryTest(unittest.TestCase):
             }
         )
 
-        self.assertEqual(len(EXTRA_STRATEGIES_MAP), 8)
+        self.assertEqual(len(EXTRA_STRATEGIES_MAP), 11)
         for name, strategy in EXTRA_STRATEGIES_MAP.items():
             with self.subTest(strategy=name):
                 for is_up in (True, False):

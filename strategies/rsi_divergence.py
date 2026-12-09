@@ -27,6 +27,21 @@ class RSIDivergenceStrategy:
                 prev_rsi = rsi.loc[prev_idx] if prev_idx in rsi.index else 50
 
                 if price_low < prev_low and rsi_at_price_low > prev_rsi:
-                    return {"strategy": "RSI Divergence", "desc": f"Бычья дивергенция (цена ниже, RSI выше)"}
+                    return {"strategy": "RSI Divergence", "desc": "Бычья дивергенция (цена ниже, RSI выше)"}
+
+        else:
+            # Медвежья дивергенция: цена делает новый максимум, RSI — нет
+            price_high = recent['high'].max()
+            price_high_idx = recent['high'].idxmax()
+            rsi_at_price_high = rsi.loc[price_high_idx] if price_high_idx in rsi.index else 50
+
+            prev_highs = recent['high'][recent['high'] > price_high * 0.999]
+            if len(prev_highs) >= 2:
+                prev_high = prev_highs.iloc[-2]
+                prev_idx = prev_highs.index[-2]
+                prev_rsi = rsi.loc[prev_idx] if prev_idx in rsi.index else 50
+
+                if price_high > prev_high and rsi_at_price_high < prev_rsi:
+                    return {"strategy": "RSI Divergence", "desc": "Медвежья дивергенция (цена выше, RSI ниже)"}
 
         return None

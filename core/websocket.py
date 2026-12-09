@@ -521,7 +521,7 @@ async def process_symbol_wrapper(
                 return
         else:
             logger.debug("%s: сигнал не выбран (%s)", symbol, reason)
-            if reason in ("htf", "context", "risk", "rr", "extended"):
+            if reason in ("htf", "context", "risk", "rr", "extended", "macd"):
                 return
 
         bias = candidate.bias

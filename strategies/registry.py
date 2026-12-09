@@ -11,10 +11,13 @@ Example:
 
 from strategies.bb_squeeze import BBSqueezeStrategy
 from strategies.bos_fvg import BOSFVGStrategy
+from strategies.clean_trend import CleanTrendStrategy
 from strategies.range_breakout import RangeBreakoutStrategy
+from strategies.rsi2_pullback import RSI2PullbackStrategy
 from strategies.rsi_divergence import RSIDivergenceStrategy
 from strategies.sfp_ob import SFPOrderBlockStrategy
 from strategies.supertrend_ema import SuperTrendEMAStrategy
+from strategies.trio_sniper import TrioSniperStrategy
 from strategies.volume_climax import VolumeClimaxStrategy
 from strategies.vwap_reversion import VWAPReversionStrategy
 
@@ -27,4 +30,7 @@ EXTRA_STRATEGIES_MAP = {
     "sfp_ob": SFPOrderBlockStrategy,
     "supertrend_ema": SuperTrendEMAStrategy,
     "rsi_divergence": RSIDivergenceStrategy,
+    "trio_sniper": TrioSniperStrategy,
+    "clean_trend": CleanTrendStrategy,
+    "rsi2_pullback": RSI2PullbackStrategy,
 }

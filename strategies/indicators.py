@@ -1,6 +1,8 @@
 import pandas as pd
 import ta
 
+from config import VOLUME_SPIKE_MIN
+
 
 def _closed(df: pd.DataFrame) -> pd.DataFrame | None:
     """Return only finished candles.
@@ -85,6 +87,17 @@ def prepare_indicators(df_5m: pd.DataFrame) -> pd.DataFrame:
     prepared["bb_mid"] = ta.volatility.BollingerBands(
         close, window=20, window_dev=2
     ).bollinger_mavg()
+    bb = ta.volatility.BollingerBands(close, window=20, window_dev=2)
+    prepared["bb_upper"] = bb.bollinger_hband()
+    prepared["bb_lower"] = bb.bollinger_lband()
+    # Squeeze state: current band width vs its own 20-bar average.  A
+    # compression below 70% of the norm precedes volatility expansion -
+    # this replaces the dead "price above BB mid" point in the score.
+    band_width = (prepared["bb_upper"] - prepared["bb_lower"]) / close
+    prepared["bb_width"] = band_width
+    prepared["bb_width_avg20"] = (
+        band_width.rolling(20).mean().shift(1)
+    )
     prepared["sar"] = ta.trend.PSARIndicator(
         high=high, low=low, close=close, step=0.02, max_step=0.2
     ).psar()
@@ -141,8 +154,8 @@ def score_at(
     ema21 = row["ema21"]
     macd = row["macd"]
     macd_sig = row["macd_signal"]
-    bb_mid = row["bb_mid"]
-    sar = row["sar"]
+    bb_width = row["bb_width"]
+    bb_width_avg = row["bb_width_avg20"]
     rsi = ctx["rsi"]
     adx = ctx["adx"]
 
@@ -156,6 +169,7 @@ def score_at(
 
     score = 0
     details: list[str] = []
+    macd_ok = False
 
     def valid(*values: float) -> bool:
         return all(not pd.isna(value) for value in values)
@@ -167,16 +181,9 @@ def score_at(
         score += 2
         details.append("EMA9/21: +2")
 
-    if vol_ratio > 1.5:
+    if vol_ratio > VOLUME_SPIKE_MIN:
         score += 2
         details.append(f"Объём: x{vol_ratio:.1f} +2")
-
-    if valid(sar) and (
-        (float(sar) < current_close and is_up)
-        or (float(sar) > current_close and not is_up)
-    ):
-        score += 2
-        details.append("SAR: +2")
 
     if valid(adx) and float(adx) > 25:
         score += 1
@@ -193,18 +200,21 @@ def score_at(
         or (float(macd) < float(macd_sig) and not is_up)
     ):
         score += 1
+        macd_ok = True
         details.append("MACD: +1")
 
-    if valid(bb_mid) and (
-        (current_close > float(bb_mid) and is_up)
-        or (current_close < float(bb_mid) and not is_up)
-    ):
-        score += 1
-        details.append("BB mid: +1")
+    # Squeeze instead of the dead "price above BB mid" point: a band
+    # compressed below 70% of its own norm precedes volatility expansion.
+    if valid(bb_width, bb_width_avg) and float(bb_width_avg) > 0:
+        if float(bb_width) < 0.7 * float(bb_width_avg):
+            score += 2
+            squeeze_pct = float(bb_width) / float(bb_width_avg)
+            details.append(f"Сжатие: {squeeze_pct:.0%} +2")
 
     return {
         "score": score,
-        "max_score": 10,
+        "max_score": 9,
+        "macd_ok": macd_ok,
         "details": details,
         "context": ctx,
     }

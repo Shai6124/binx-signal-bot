@@ -40,6 +40,7 @@ def make_row(**overrides) -> FeatureRow:
         "ob_high": None,
         "score": 7,
         "max_score": 10,
+        "macd_ok": True,
         "smc_desc": "",
         "indicator_details": "",
     }
@@ -118,7 +119,12 @@ class SelectionTest(unittest.TestCase):
                 "rr1": 1.5,
             },
             smc=None,
-            indicator={"score": 7, "max_score": 10, "details": []},
+            indicator={
+                "score": 7,
+                "max_score": 10,
+                "macd_ok": True,
+                "details": [],
+            },
             distance_atr=0.2,
         )
         config = StrategyConfig()
