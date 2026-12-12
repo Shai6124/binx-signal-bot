@@ -194,6 +194,18 @@ RISK_PER_TRADE_PCT = _env_float("RISK_PER_TRADE_PCT", 1.0)
 LIQ_BUFFER = _env_float("LIQ_BUFFER", 1.5)
 
 # ---------------------------------------------------------------------------
+# Instrument whitelist (metals / indices / majors)
+# ---------------------------------------------------------------------------
+# When set, the bot monitors ONLY these symbols (gold, silver, Nasdaq
+# synthetics, majors).  Empty = auto by volume as before.  A bleeding
+# segment is cut by editing one env line, no code deploy.
+SYMBOLS_WHITELIST = tuple(
+    item.strip().upper()
+    for item in _env_str("SYMBOLS_WHITELIST", "").split(",")
+    if item.strip()
+)
+
+# ---------------------------------------------------------------------------
 # Cross-exchange sanity check
 # ---------------------------------------------------------------------------
 # A pump that exists only on BingX (thin order book, manipulation, data

@@ -97,6 +97,21 @@ class WebChartTest(unittest.TestCase):
         # With no entry timestamp the marker code stays inert.
         self.assertIn("const ENTRY_TS = 0", response.text)
 
+    def test_chart_page_has_session_bands_and_badge(self):
+        with patch(
+            "web.app._load_market",
+            new=AsyncMock(return_value=(CANDLES, 104.0)),
+        ):
+            response = self.client.get("/chart/BTC-USDT", params=LEVELS)
+        self.assertEqual(response.status_code, 200)
+        # Colour bands for Asia / London / US + floating label + badge.
+        self.assertIn("SESSIONS", response.text)
+        self.assertIn("🇪🇺 Лондон", response.text)
+        self.assertIn("buildSessionBands", response.text)
+        self.assertIn("sessionTip", response.text)
+        self.assertIn("nowSession", response.text)
+        self.assertIn("Межсессия", response.text)
+
     def test_bad_timeframe_is_rejected(self):
         response = self.client.get(
             "/chart/BTC-USDT", params=dict(LEVELS, tf="7m")

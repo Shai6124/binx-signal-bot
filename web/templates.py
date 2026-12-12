@@ -31,10 +31,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .tfbar button {{ background: #1e222d; color: #b2b5be; border: 1px solid #2a2e39; border-radius: 6px;
                           padding: 6px 12px; font-size: 13px; cursor: pointer; }}
         .tfbar button.active {{ color: #131722; background: #26a69a; border-color: #26a69a; font-weight: bold; }}
+        .sessionBadge {{ display: inline-block; background: #1e222d; border: 1px solid #2a2e39; color: #b2b5be;
+                         border-radius: 6px; padding: 2px 8px; font-size: 12px; margin-left: 6px; }}
+        #sessionTip {{ position: fixed; display: none; background: #1e222d; border: 1px solid #2a2e39; color: #d1d4dc;
+                       border-radius: 6px; padding: 4px 10px; font-size: 12px; pointer-events: none; z-index: 10; }}
     </style>
 </head>
 <body>
-    <h2>{symbol} · <span id="tfLabel">{tf}</span></h2>
+    <h2>{symbol} · <span id="tfLabel">{tf}</span><span class="sessionBadge" id="nowSession"></span></h2>
     <div class="live">
         <span id="dot" class="dot"></span>
         <span id="status">LIVE · обновление каждые 5 с</span>
@@ -50,6 +54,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <button data-tf="1d">1д</button>
     </div>
     <div id="chart"></div>
+    <div id="sessionTip"></div>
     <div class="info">
         <div class="entry">Вход: <b>${entry}</b></div>
         <div class="tp">TP1 ({tp1_pct:.0f}%): ${tp1} &nbsp;|&nbsp; TP2 ({tp2_pct:.0f}%): ${tp2} &nbsp;|&nbsp; TP3 ({tp3_pct:.0f}%): ${tp3}</div>
@@ -128,6 +133,77 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         chart.timeScale().fitContent();
         applyEntryMarker();
 
+        // ---- Session colour bands (Asia / London / US, UTC hours) ----
+        const SESSIONS = [
+            {{ name: '🌏 Азия',   from: 0,  to: 7,  color: 'rgba(240,185,11,0.055)' }},
+            {{ name: '🇪🇺 Лондон', from: 8,  to: 13, color: 'rgba(66,165,245,0.055)' }},
+            {{ name: '🇺🇸 США',   from: 14, to: 20, color: 'rgba(38,166,154,0.07)' }}
+        ];
+        function utcHour(localTimeSec) {{
+            const utc = localTimeSec - TZ_OFFSET;
+            return Math.floor(((utc % 86400) + 86400) % 86400 / 3600);
+        }}
+        function sessionAt(localTimeSec) {{
+            const h = utcHour(localTimeSec);
+            for (let i = 0; i < SESSIONS.length; i++) {{
+                if (h >= SESSIONS[i].from && h <= SESSIONS[i].to) return SESSIONS[i];
+            }}
+            return null;  // межсессионка 21:00-24:00
+        }}
+        const sessionSeries = SESSIONS.map(function (sess) {{
+            return chart.addAreaSeries({{
+                priceScaleId: sess.name,
+                lineWidth: 1,
+                lineColor: 'rgba(0,0,0,0)',
+                topColor: 'rgba(0,0,0,0)',
+                bottomColor: sess.color,
+                priceLineVisible: false,
+                lastValueVisible: false,
+                crosshairMarkerVisible: false
+            }});
+        }});
+        function buildSessionBands() {{
+            for (let i = 0; i < SESSIONS.length; i++) {{
+                const data = candles.map(function (c) {{
+                    return sessionAt(c.time) === SESSIONS[i]
+                        ? {{ time: c.time, value: 1 }}
+                        : {{ time: c.time }};  // разрыв серии вне сессии
+                }});
+                sessionSeries[i].setData(data);
+                chart.priceScale(SESSIONS[i].name).applyOptions({{ visible: false }});
+            }}
+        }}
+        buildSessionBands();
+
+        // Плавающая подпись сессии у курсора.
+        const tip = document.getElementById('sessionTip');
+        chart.subscribeCrosshairMove(function (param) {{
+            if (param.time && param.point) {{
+                const sess = sessionAt(param.time);
+                const d = new Date(param.time * 1000);
+                const hhmm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+                tip.textContent = sess
+                    ? sess.name + ' · ' + hhmm
+                    : '🌑 Межсессия · ' + hhmm;
+                tip.style.display = 'block';
+                tip.style.left = (param.point.x + 16) + 'px';
+                tip.style.top = (param.point.y + window.scrollY - 30) + 'px';
+            }} else {{
+                tip.style.display = 'none';
+            }}
+        }});
+
+        // Бейдж текущей сессии в шапке.
+        function refreshNowSession() {{
+            const now = Math.floor(Date.now() / 1000) + TZ_OFFSET;
+            const sess = sessionAt(now);
+            document.getElementById('nowSession').textContent = sess
+                ? 'Сейчас: ' + sess.name
+                : 'Сейчас: 🌑 межсессия';
+        }}
+        refreshNowSession();
+        setInterval(refreshNowSession, 30000);
+
         // Timeframe switcher: reload candles, keep the price levels.
         const tfbar = document.getElementById('tfbar');
         function setActiveTfButton() {{
@@ -157,6 +233,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 lastTime = candles[candles.length - 1].time;
                 chart.timeScale().fitContent();
                 applyEntryMarker();
+                buildSessionBands();
                 setStatus('ТФ ' + currentTf + ' · загружено', true);
             }} catch (error) {{
                 setStatus('ТФ не переключился: ' + error.message, false);

@@ -27,6 +27,7 @@ from config import (
     SHADOW_ACTIVE_FILE,
     SHADOW_STATS_FILE,
     SHADOW_STRATEGIES,
+    SYMBOLS_WHITELIST,
     TELEGRAM_TOKEN,
     USER_ID,
     WEB_HOST,
@@ -288,6 +289,21 @@ async def run() -> None:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             tickers = await wait_for_tickers(session)
             symbols = sorted(tickers)
+            if SYMBOLS_WHITELIST:
+                wanted = set(SYMBOLS_WHITELIST)
+                symbols = [s for s in symbols if s in wanted]
+                missing = wanted - set(symbols)
+                if missing:
+                    logger.warning(
+                        "Белый список: нет на бирже (проверьте написание): %s",
+                        ", ".join(sorted(missing)),
+                    )
+                logger.info(
+                    "Белый список инструментов: мониторим %s из %s: %s",
+                    len(symbols),
+                    len(wanted),
+                    ", ".join(symbols),
+                )
             logger.info("Ликвидных USDT-пар: %s", len(symbols))
 
             now = time.time()

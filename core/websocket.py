@@ -60,7 +60,8 @@ from core.api import (
     get_realtime_price,
     price_divergence_pct,
 )
-from core.journal import record_decision, record_rejection
+from core.imbalance import entry_context
+from core.journal import record_decision, record_htf_context, record_rejection
 from core.levels import LevelConfig, calculate_levels
 from core.pump_detector import detect_pump
 from core.rate_limiter import SignalRateLimiter
@@ -537,6 +538,20 @@ async def process_symbol_wrapper(
             reason,
             selected=decision is not None,
         )
+        # Passive HTF context: unfilled 4h imbalances above/below the
+        # entry.  Measurement only - the veto decision comes later, by
+        # the threshold, from the accumulated journal data.
+        if decision:
+            record_htf_context(
+                symbol,
+                real_price,
+                decision.kind,
+                entry_context(
+                    df_1h,
+                    real_price,
+                    float((candidate.context or {}).get("atr") or 0.0),
+                ),
+            )
         # Candidate strategies trade virtually on every trigger, even when
         # the main pipeline already sent its own signal.  Shadows run 24/7:
         # the pause below blocks only the champion, so the shadow layer is

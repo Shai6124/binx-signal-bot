@@ -115,6 +115,30 @@ def record_rejection(
     _append(payload)
 
 
+def record_htf_context(
+    symbol: str,
+    price: float,
+    kind: str,
+    context: dict | None,
+) -> None:
+    """Passive HTF-imbalance context of one champion entry (step 1:
+    measure only, no trading logic changes)."""
+    if not SIGNAL_JOURNAL:
+        return
+    if not context:
+        return
+    payload = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "event": "htf_context",
+        "session": _session_name(datetime.now(timezone.utc).hour),
+        "symbol": symbol,
+        "kind": kind,
+        "price": price,
+    }
+    payload.update(context)
+    _append(payload)
+
+
 def record_outcome(
     signal_id: str,
     symbol: str,
