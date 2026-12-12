@@ -44,7 +44,11 @@ def direction_dot(bias: str | None) -> str:
 
 
 def fmt_price(value: float) -> str:
-    """Format a price with magnitude-based precision and thin groups."""
+    """Format a price with magnitude-based precision and thin groups.
+
+    Max 6 decimals (the 8-decimal meme tier was pure noise for the eyes);
+    BingX itself quotes 5-6 significant places.
+    """
     value = float(value)
     if value >= 10_000:
         decimals = 1
@@ -55,7 +59,7 @@ def fmt_price(value: float) -> str:
     elif value >= 0.01:
         decimals = 5
     else:
-        decimals = 8
+        decimals = 6
     text = f"{value:,.{decimals}f}"
     return text.replace(",", " ")
 

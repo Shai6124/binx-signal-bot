@@ -85,6 +85,38 @@ class WebChartTest(unittest.TestCase):
         self.assertIn("safe-area-inset-bottom", response.text)
         self.assertIn("autoSize: true", response.text)
 
+    def test_chart_page_has_tf_switcher_and_marker(self):
+        with patch(
+            "web.app._load_market",
+            new=AsyncMock(return_value=(CANDLES, 104.0)),
+        ):
+            response = self.client.get("/chart/BTC-USDT", params=LEVELS)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-tf="1h"', response.text)
+        self.assertIn("applyEntryMarker", response.text)
+        # With no entry timestamp the marker code stays inert.
+        self.assertIn("const ENTRY_TS = 0", response.text)
+
+    def test_bad_timeframe_is_rejected(self):
+        response = self.client.get(
+            "/chart/BTC-USDT", params=dict(LEVELS, tf="7m")
+        )
+        self.assertEqual(response.status_code, 400)
+        response = self.client.get("/api/candles/BTC-USDT", params={"tf": "9h"})
+        self.assertEqual(response.status_code, 400)
+
+    def test_api_accepts_timeframe(self):
+        with patch(
+            "web.app._load_market",
+            new=AsyncMock(return_value=(CANDLES, 104.0)),
+        ) as mock_load:
+            response = self.client.get(
+                "/api/candles/BTC-USDT", params={"tf": "1h"}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["tf"], "1h")
+        mock_load.assert_awaited_once_with("BTC-USDT", "1h")
+
     def test_manifest_is_served(self):
         response = self.client.get("/static/manifest.webmanifest")
         self.assertEqual(response.status_code, 200)

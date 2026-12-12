@@ -30,26 +30,45 @@ _STATIC_DIR = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
 
 _SYMBOL_RE = re.compile(r"^[A-Z0-9]{2,20}-USDT$")
+_TIMEFRAMES = ("1m", "5m", "15m", "1h", "4h", "1d")
+_TF_MS = {
+    "1m": 60_000,
+    "5m": 300_000,
+    "15m": 900_000,
+    "1h": 3_600_000,
+    "4h": 14_400_000,
+    "1d": 86_400_000,
+}
 _CACHE_TTL_SEC = 4.0
-_MAX_CACHE_ITEMS = 100
-# symbol -> (cached_at, candles, last_price)
-_market_cache: dict[str, tuple[float, list[dict], float | None]] = {}
+_MAX_CACHE_ITEMS = 300
+# (symbol, tf) -> (cached_at, candles, last_price)
+_market_cache: dict[tuple[str, str], tuple[float, list[dict], float | None]] = {}
 
 
-async def _load_market(symbol: str) -> tuple[list[dict], float]:
+def _validate_tf(tf: str) -> str:
+    if tf not in _TIMEFRAMES:
+        raise HTTPException(
+            status_code=400, detail="Некорректный таймфрейм"
+        )
+    return tf
+
+
+async def _load_market(
+    symbol: str, tf: str = "5m"
+) -> tuple[list[dict], float]:
     """Return candles and the latest price, cached for a few seconds.
 
     The chart page polls this every 5 seconds, so the current 5m candle is
     updated almost live without hammering the exchange on every browser tick.
     """
     now = time.time()
-    cached = _market_cache.get(symbol)
+    cached = _market_cache.get((symbol, tf))
     if cached and now - cached[0] < _CACHE_TTL_SEC:
         return cached[1], cached[2] or cached[1][-1]["close"]
 
     timeout = aiohttp.ClientTimeout(total=15)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        df = await get_klines(session, symbol, "5m", 120)
+        df = await get_klines(session, symbol, tf, 120)
         price = await get_realtime_price(session, symbol)
 
     if df is None or df.empty:
@@ -73,7 +92,7 @@ async def _load_market(symbol: str) -> tuple[list[dict], float]:
 
     if len(_market_cache) >= _MAX_CACHE_ITEMS:
         _market_cache.clear()
-    _market_cache[symbol] = (now, candles, price)
+    _market_cache[(symbol, tf)] = (now, candles, price)
     return candles, price
 
 
@@ -90,14 +109,19 @@ async def get_chart(
     tp2: float,
     tp3: float,
     stop: float,
+    tf: str = "5m",
+    t: int | None = None,
 ):
     _validate_symbol(symbol)
+    _validate_tf(tf)
 
     values = (entry, tp1, tp2, tp3, stop)
     if not all(math.isfinite(value) and value > 0 for value in values):
         raise HTTPException(status_code=400, detail="Некорректные уровни")
+    if t is not None and t <= 0:
+        t = None
 
-    candles, last_price = await _load_market(symbol)
+    candles, last_price = await _load_market(symbol, tf)
     levels = [
         {"price": entry, "color": "#42a5f5", "title": "Entry"},
         {"price": tp1, "color": "#26a69a", "title": "TP1"},
@@ -120,16 +144,21 @@ async def get_chart(
         last_price=last_price,
         candles=json.dumps(candles, ensure_ascii=False, separators=(",", ":")),
         levels=json.dumps(levels, ensure_ascii=False, separators=(",", ":")),
+        tf=escape(tf),
+        tf_ms=_TF_MS[tf],
+        entry_ts=(t if t is not None else 0),
     )
 
 
 @app.get("/api/candles/{symbol}")
-async def api_candles(symbol: str):
+async def api_candles(symbol: str, tf: str = "5m"):
     """JSON feed for the live chart (polled by the page every 5 seconds)."""
     _validate_symbol(symbol)
-    candles, price = await _load_market(symbol)
+    _validate_tf(tf)
+    candles, price = await _load_market(symbol, tf)
     return {
         "symbol": symbol,
+        "tf": tf,
         "price": price,
         "server_time": int(time.time()),
         "candles": candles,

@@ -22,14 +22,15 @@ BG = "#131722"
 GRID = "#2a2e39"
 TEXT = "#d1d4dc"
 GREEN = "#26a69a"
+GOLD = "#f0b90b"
 
 
 def load_outcomes(path=None) -> list:
-    """Closed trades from the journal: [(datetime, pnl_r), ...] sorted."""
+    """Closed trades from the journal: [(datetime, pnl_r, strategy), ...] sorted."""
     journal = Path(path or SIGNAL_JOURNAL_FILE)
     if not journal.exists():
         return []
-    outcomes: list[tuple[datetime, float]] = []
+    outcomes: list[tuple[datetime, float, str]] = []
     try:
         raw = journal.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
@@ -50,43 +51,65 @@ def load_outcomes(path=None) -> list:
             when = datetime.fromisoformat(record["ts"])
         except Exception:
             continue
-        outcomes.append((when, float(record.get("pnl_r") or 0.0)))
+        outcomes.append(
+            (
+                when,
+                float(record.get("pnl_r") or 0.0),
+                str(record.get("strategy") or ""),
+            )
+        )
     outcomes.sort(key=lambda item: item[0])
     return outcomes
 
 
 def build_equity_photo(outcomes, out_path) -> Path | None:
-    """Render the cumulative R curve; None when there is nothing to draw."""
-    if len(outcomes) < 2:
-        return None
-    curve: list[float] = []
-    total = 0.0
-    for _when, pnl in outcomes:
-        total += pnl
-        curve.append(total)
+    """Champion vs shadow cumulative R curves over time, one photo.
 
-    peak = curve[0]
-    max_dd = 0.0
-    for value in curve:
-        peak = max(peak, value)
-        max_dd = max(max_dd, peak - value)
+    Two lines on a time axis (not deal index: the shadow trades ten times
+    more, so index axes would lie).  Champion = everything that is really
+    sent (no ``shadow:`` prefix); the rest is the virtual layer.
+    """
+    if not outcomes:
+        return None
+    champion = [item for item in outcomes if not item[2].startswith("shadow:")]
+    shadow = [item for item in outcomes if item[2].startswith("shadow:")]
+    if len(champion) + len(shadow) < 2:
+        return None
 
     figure, axis = plt.subplots(figsize=(9.0, 4.5), dpi=110)
     figure.patch.set_facecolor(BG)
     axis.set_facecolor(BG)
-    x = range(len(curve))
-    axis.plot(x, curve, color=GREEN, linewidth=2)
-    axis.fill_between(x, curve, min(min(curve), 0.0), color=GREEN, alpha=0.12)
+
+    def draw(series, color, label):
+        if len(series) < 1:
+            return 0.0, 0.0
+        times = [item[0] for item in series]
+        values: list[float] = []
+        total = 0.0
+        for _when, pnl, _strategy in series:
+            total += pnl
+            values.append(total)
+        axis.plot(times, values, color=color, linewidth=2, label=label)
+        peak = max(values)
+        dd = max(
+            peak - value for value in values
+        )
+        return total, dd
+
+    champ_total, champ_dd = draw(champion, GREEN, "Чемпион (живые)")
+    shadow_total, shadow_dd = draw(shadow, GOLD, "Тень (виртуально)")
+
     axis.axhline(0.0, color="#787b86", linewidth=0.8)
     axis.grid(color=GRID, linewidth=0.5)
-    axis.set_xlabel("сделки (по порядку закрытия)", color=TEXT)
     axis.set_ylabel("накоплено R", color=TEXT)
     for spine in axis.spines.values():
         spine.set_color(GRID)
     axis.tick_params(colors=TEXT)
+    axis.legend(facecolor=BG, edgecolor=GRID, labelcolor=TEXT)
     axis.set_title(
-        f"Кривая эпохи · {total:+.2f}R · max DD {max_dd:.1f}R · "
-        f"сделок: {len(curve)}",
+        f"Чемпион {champ_total:+.2f}R (DD {champ_dd:.1f}) · "
+        f"Тень {shadow_total:+.2f}R (DD {shadow_dd:.1f}) · "
+        f"сделок: {len(champion)}/{len(shadow)}",
         color=TEXT,
     )
     figure.tight_layout()

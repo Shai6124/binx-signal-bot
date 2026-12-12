@@ -21,6 +21,8 @@ from config import (
     BASE_DIR,
     DIGEST_HOUR_UTC,
     DISABLE_WEB,
+    MIRROR_ACTIVE_FILE,
+    MIRROR_STATS_FILE,
     PORT,
     SHADOW_ACTIVE_FILE,
     SHADOW_STATS_FILE,
@@ -205,6 +207,20 @@ async def run() -> None:
             "Тени-стратегии (виртуально, без отправки): %s",
             ", ".join(SHADOW_STRATEGIES),
         )
+    # Champion mirrors: every live entry re-traded with the challenger
+    # geometry (MIRROR_*), in their own files.
+    mirror_tracker = SignalTracker(
+        stats_file=str(MIRROR_STATS_FILE),
+        active_file=str(MIRROR_ACTIVE_FILE),
+    )
+    logger.info(
+        "Зеркала-претенденты: чемпион торгует своими уровнями, зеркала — "
+        "стоп %.1f ATR / TP %.2f/%.2f/%.2f ATR",
+        1.0,
+        1.5,
+        1.75,
+        2.5,
+    )
     state = BotState()
     bot = Bot(
         TELEGRAM_TOKEN,
@@ -218,6 +234,7 @@ async def run() -> None:
         user_id=int(USER_ID),  # validate_config guarantees this is not None
         web_url="" if DISABLE_WEB else WEB_URL,
         shadow_tracker=shadow_tracker,
+        mirror_tracker=mirror_tracker,
     )
     register_handlers(
         dp, tracker, reset_pump_detector, state, ctx.user_id,

@@ -6,7 +6,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <meta name="theme-color" content="#131722">
     <link rel="manifest" href="/static/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/static/icons/icon-180.png">
-    <title>График {symbol}</title>
+    <title>График {symbol} · {tf}</title>
     <script src="/static/lightweight-charts.standalone.production.js"></script>
     <script>
         // Local copy keeps the chart working even if the CDN is blocked.
@@ -27,15 +27,27 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         .live {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: #b2b5be; }}
         .dot {{ width: 8px; height: 8px; border-radius: 50%; background: #26a69a; box-shadow: 0 0 7px #26a69a; }}
         .dot.off {{ background: #ef5350; box-shadow: none; }}
+        .tfbar {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }}
+        .tfbar button {{ background: #1e222d; color: #b2b5be; border: 1px solid #2a2e39; border-radius: 6px;
+                          padding: 6px 12px; font-size: 13px; cursor: pointer; }}
+        .tfbar button.active {{ color: #131722; background: #26a69a; border-color: #26a69a; font-weight: bold; }}
     </style>
 </head>
 <body>
-    <h2>{symbol} · 5m</h2>
+    <h2>{symbol} · <span id="tfLabel">{tf}</span></h2>
     <div class="live">
         <span id="dot" class="dot"></span>
         <span id="status">LIVE · обновление каждые 5 с</span>
         <span>·</span>
         <span>Последняя: $<b id="lastPrice">{last_price:.6g}</b></span>
+    </div>
+    <div class="tfbar" id="tfbar">
+        <button data-tf="1m">1м</button>
+        <button data-tf="5m">5м</button>
+        <button data-tf="15m">15м</button>
+        <button data-tf="1h">1ч</button>
+        <button data-tf="4h">4ч</button>
+        <button data-tf="1d">1д</button>
     </div>
     <div id="chart"></div>
     <div class="info">
@@ -47,6 +59,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <script>
         const symbol = {symbol_js};
         const TZ_OFFSET = -new Date().getTimezoneOffset() * 60;
+        const ENTRY_TS = {entry_ts};
+        let currentTf = '{tf}';
         const toLocal = (candle) => Object.assign({{}}, candle, {{ time: candle.time + TZ_OFFSET }});
         const candles = {candles}.map(toLocal);
         const levels = {levels};
@@ -86,7 +100,68 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             }});
         }});
 
+        // Entry candle marker: the third colour showing WHERE and WHEN the
+        // trade was opened.  Hidden when the candle is outside the loaded
+        // window (e.g. after switching to a shorter timeframe).
+        function applyEntryMarker() {{
+            candleSeries.setMarkers([]);
+            if (!ENTRY_TS) return;
+            const tfSeconds = currentTf === '1m' ? 60
+                : currentTf === '5m' ? 300
+                : currentTf === '15m' ? 900
+                : currentTf === '1h' ? 3600
+                : currentTf === '4h' ? 14400 : 86400;
+            const bucket = Math.floor((ENTRY_TS + TZ_OFFSET) / tfSeconds) * tfSeconds;
+            const inWindow = candles.length
+                && bucket >= candles[0].time
+                && bucket <= candles[candles.length - 1].time;
+            if (!inWindow) return;
+            candleSeries.setMarkers([{{
+                time: bucket,
+                position: 'aboveBar',
+                color: '#f0b90b',
+                shape: 'arrowDown',
+                text: 'ВХОД'
+            }}]);
+        }}
+
         chart.timeScale().fitContent();
+        applyEntryMarker();
+
+        // Timeframe switcher: reload candles, keep the price levels.
+        const tfbar = document.getElementById('tfbar');
+        function setActiveTfButton() {{
+            tfbar.querySelectorAll('button').forEach(function (btn) {{
+                btn.className = btn.dataset.tf === currentTf ? 'active' : '';
+            }});
+        }}
+        setActiveTfButton();
+        tfbar.addEventListener('click', async function (event) {{
+            const btn = event.target.closest('button');
+            if (!btn || btn.dataset.tf === currentTf) return;
+            currentTf = btn.dataset.tf;
+            document.getElementById('tfLabel').textContent = currentTf;
+            setActiveTfButton();
+            try {{
+                const response = await fetch(
+                    '/api/candles/' + encodeURIComponent(symbol) + '?tf=' + currentTf,
+                    {{ cache: 'no-store' }}
+                );
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                const data = await response.json();
+                const list = (data.candles || []).map(toLocal);
+                if (!list.length) return;
+                candles.length = 0;
+                list.forEach(function (c) {{ candles.push(c); }});
+                candleSeries.setData(candles);
+                lastTime = candles[candles.length - 1].time;
+                chart.timeScale().fitContent();
+                applyEntryMarker();
+                setStatus('ТФ ' + currentTf + ' · загружено', true);
+            }} catch (error) {{
+                setStatus('ТФ не переключился: ' + error.message, false);
+            }}
+        }});
 
         let lastTime = candles.length ? candles[candles.length - 1].time : 0;
         let liveLine = null;
@@ -128,11 +203,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const list = data && data.candles;
             if (!Array.isArray(list) || list.length === 0) return;
 
+            const tfSeconds = currentTf === '1m' ? 60
+                : currentTf === '5m' ? 300
+                : currentTf === '15m' ? 900
+                : currentTf === '1h' ? 3600
+                : currentTf === '4h' ? 14400 : 86400;
             const last = toLocal(list[list.length - 1]);
             if (last.time < lastTime) return;
 
             if (last.time > lastTime) {{
-                if (last.time - lastTime > 300) {{
+                if (last.time - lastTime > tfSeconds) {{
                     // The page was in a background tab for a long time.
                     candleSeries.setData(list.map(toLocal));
                 }} else {{
@@ -159,7 +239,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const timeoutId = setTimeout(function () {{ controller.abort(); }}, 8000);
             try {{
                 const response = await fetch(
-                    '/api/candles/' + encodeURIComponent(symbol),
+                    '/api/candles/' + encodeURIComponent(symbol) + '?tf=' + currentTf,
                     {{ cache: 'no-store', signal: controller.signal }}
                 );
                 if (!response.ok) throw new Error('HTTP ' + response.status);

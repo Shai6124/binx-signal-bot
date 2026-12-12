@@ -220,8 +220,7 @@ DIGEST_HOUR_UTC = _env_int("DIGEST_HOUR_UTC", 18)
 SHADOW_STRATEGIES = tuple(
     item.strip().lower()
     for item in _env_str(
-        "SHADOW_STRATEGIES",
-        "bb_squeeze,rsi_divergence,trio_sniper,clean_trend,rsi2_pullback",
+        "SHADOW_STRATEGIES", "bb_squeeze,clean_trend,rsi2_pullback"
     ).split(",")
     if item.strip()
 )
@@ -231,6 +230,24 @@ SHADOW_STATS_FILE = _env_path(
 SHADOW_ACTIVE_FILE = _env_path(
     "SHADOW_ACTIVE_FILE", BASE_DIR / "shadow_active.json"
 )
+
+# ---------------------------------------------------------------------------
+# Champion mirrors (geometry challengers, 12.12 deploy)
+# ---------------------------------------------------------------------------
+# Every champion entry (indicator/smc) is mirrored 1:1 in a separate tracker
+# with an alternative geometry: stop 1.0 ATR with the same R-multiples
+# (1.5R / 1.75R / 2.5R).  Same entries, different exits - the cleanest
+# champion/challenger isolation on the live market.
+MIRROR_STATS_FILE = _env_path(
+    "MIRROR_STATS_FILE", BASE_DIR / "mirror_stats.json"
+)
+MIRROR_ACTIVE_FILE = _env_path(
+    "MIRROR_ACTIVE_FILE", BASE_DIR / "mirror_active.json"
+)
+MIRROR_STOP_MULT = _env_float("MIRROR_STOP_MULT", 1.0)
+MIRROR_TP1_MULT = _env_float("MIRROR_TP1_MULT", 1.5)
+MIRROR_TP2_MULT = _env_float("MIRROR_TP2_MULT", 1.75)
+MIRROR_TP3_MULT = _env_float("MIRROR_TP3_MULT", 2.5)
 
 # ---------------------------------------------------------------------------
 # Win-stop after TP2 (per-strategy trade management)

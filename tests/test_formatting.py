@@ -37,7 +37,8 @@ class FmtPriceTest(unittest.TestCase):
         self.assertEqual(fmt_price(3_100.5), "3 100.50")
         self.assertEqual(fmt_price(123.456), "123.46")
         self.assertEqual(fmt_price(2.25), "2.2500")
-        self.assertEqual(fmt_price(0.000012345), "0.00001234")
+        # Meme tier capped at 6 decimals (was 8 - pure eye noise).
+        self.assertEqual(fmt_price(0.000012345), "0.000012")
 
     def test_score_bar(self):
         self.assertEqual(score_bar(7, 10), "▰▰▰▰▰▰▰▱▱▱")

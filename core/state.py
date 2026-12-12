@@ -33,3 +33,6 @@ class AppContext:
     # Optional shadow tracker: candidate strategies trade virtually and
     # never send anything; None when SHADOW_STRATEGIES is empty.
     shadow_tracker: Any = None
+    # Optional mirror tracker: champion entries re-traded 1:1 with an
+    # alternative geometry (challenger), in its own files.
+    mirror_tracker: Any = None

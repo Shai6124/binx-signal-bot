@@ -40,6 +40,10 @@ from config import (
     MAX_RISK_PCT,
     MAX_SIGNALS_PER_HOUR,
     MIN_RR_RATIO,
+    MIRROR_STOP_MULT,
+    MIRROR_TP1_MULT,
+    MIRROR_TP2_MULT,
+    MIRROR_TP3_MULT,
     PER_SYMBOL_COOLDOWN_MIN,
     SHADOW_STRATEGIES,
     SHADOW_MODE,
@@ -140,11 +144,73 @@ def _in_pause_hours(now: datetime | None = None) -> bool:
 
 
 def _trackers(ctx: AppContext) -> list:
-    """Main tracker plus the shadow tracker when the layer is enabled."""
+    """Main tracker plus shadow/mirror trackers when the layers are on."""
     trackers = [ctx.tracker]
-    if getattr(ctx, "shadow_tracker", None) is not None:
-        trackers.append(ctx.shadow_tracker)
+    for name in ("shadow_tracker", "mirror_tracker"):
+        extra = getattr(ctx, name, None)
+        if extra is not None:
+            trackers.append(extra)
     return trackers
+
+
+async def _register_mirrors(
+    ctx: AppContext,
+    symbol: str,
+    decision,
+    price: float,
+    atr: float | None,
+) -> None:
+    """Re-trade a champion entry 1:1 with the challenger geometry.
+
+    Registration happens at the DECISION moment (not after a successful
+    send), so rate limits and portfolio slots never skew the sample.
+    Mirrors respect the champion's pause: no champion decision, no mirror.
+    """
+    mirror = getattr(ctx, "mirror_tracker", None)
+    if mirror is None or decision is None or decision.kind not in (
+        "indicator", "smc"
+    ):
+        return
+    if mirror.has_active_signal(symbol):
+        return
+    if not atr or atr <= 0:
+        return
+    is_up = decision.bias == "UP"
+    levels = calculate_levels(
+        price,
+        atr,
+        is_up,
+        LevelConfig(
+            stop_mult=MIRROR_STOP_MULT,
+            tp1_mult=MIRROR_TP1_MULT,
+            tp2_mult=MIRROR_TP2_MULT,
+            tp3_mult=MIRROR_TP3_MULT,
+            max_risk_pct=1e9,
+            min_rr=0.0,
+        ),
+    )
+    if not levels:
+        return
+    label = f"mirror:{decision.kind}"
+    if not mirror.add_signal(
+        symbol,
+        decision.bias,
+        price,
+        float(levels["tp1"]),
+        float(levels["tp2"]),
+        float(levels["tp3"]),
+        float(levels["stop"]),
+        strategy=label,
+    ):
+        return
+    logger.info(
+        "MIRROR %s: %s %s entry=%.8g (та же сделка, геометрия %.1f ATR)",
+        decision.kind,
+        symbol,
+        decision.bias,
+        price,
+        MIRROR_STOP_MULT,
+    )
 
 
 async def _evaluate_shadow(
@@ -400,13 +466,6 @@ async def process_symbol_wrapper(
             return
         if ctx.tracker.active_count >= MAX_ACTIVE_SIGNALS:
             return
-        if _in_pause_hours():
-            logger.debug(
-                "%s: анализ пропущен — пауза сессии (UTC %s)",
-                symbol,
-                sorted(SIGNAL_PAUSE_HOURS_UTC),
-            )
-            return
 
         async with analysis_semaphore:
             df_5m = await get_klines(session, symbol, "5m", KLINE_LIMIT_5M)
@@ -479,12 +538,23 @@ async def process_symbol_wrapper(
             selected=decision is not None,
         )
         # Candidate strategies trade virtually on every trigger, even when
-        # the main pipeline already sent its own signal.
+        # the main pipeline already sent its own signal.  Shadows run 24/7:
+        # the pause below blocks only the champion, so the shadow layer is
+        # a counterfactual universe where nothing is switched off.
         await _evaluate_shadow(ctx, symbol, df_5m, candidate, real_price)
         if decision:
+            if _in_pause_hours():
+                logger.debug(
+                    "%s: сигнал чемпиона заблокирован паузой (UTC-часы %s)",
+                    symbol,
+                    sorted(SIGNAL_PAUSE_HOURS_UTC),
+                )
+                return
+            # Challenger geometry mirror: same entry, alternative exits.
             atr_value = float(
                 (decision.context or {}).get("atr") or 0.0
             ) or None
+            await _register_mirrors(ctx, symbol, decision, real_price, atr_value)
             if decision.kind == "smc":
                 text = _smc_text(
                     symbol,

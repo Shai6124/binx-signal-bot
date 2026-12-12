@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from urllib.parse import quote, urlencode
 
 from aiogram.enums import ParseMode
@@ -32,6 +33,7 @@ async def send_signal(
             "tp2": tp2,
             "tp3": tp3,
             "stop": stop,
+            "t": int(time.time()),
         }
     )
     keyboard = None
