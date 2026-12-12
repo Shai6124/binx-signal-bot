@@ -9,6 +9,33 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 logger = logging.getLogger(__name__)
 
 
+def chart_keyboard(
+    web_url: str,
+    symbol: str,
+    levels: dict,
+    entry: float,
+) -> InlineKeyboardMarkup | None:
+    """Chart button with the trade levels; None when the web UI is off."""
+    if not web_url:
+        return None
+    query = urlencode(
+        {
+            "entry": entry,
+            "tp1": levels["tp1"],
+            "tp2": levels["tp2"],
+            "tp3": levels["tp3"],
+            "stop": levels["stop"],
+            "t": int(time.time()),
+        }
+    )
+    link = f"{web_url.rstrip('/')}/chart/{quote(symbol)}?{query}"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📈 График с уровнями", url=link)]
+        ]
+    )
+
+
 async def send_signal(
     bot,
     user_id: int,
@@ -38,11 +65,11 @@ async def send_signal(
     )
     keyboard = None
     if web_url:
-        link = f"{web_url.rstrip('/')}/chart/{quote(symbol)}?{query}"
-        keyboard = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="📈 График с уровнями", url=link)]
-            ]
+        keyboard = chart_keyboard(
+            web_url,
+            symbol,
+            {"tp1": tp1, "tp2": tp2, "tp3": tp3, "stop": stop},
+            entry,
         )
 
     last_error: Exception | None = None

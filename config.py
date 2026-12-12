@@ -242,6 +242,9 @@ SHADOW_STATS_FILE = _env_path(
 SHADOW_ACTIVE_FILE = _env_path(
     "SHADOW_ACTIVE_FILE", BASE_DIR / "shadow_active.json"
 )
+# Shadow entries are also sent to Telegram with a prominent VIRTUAL mark,
+# so the user can watch the candidates live.  Outcomes stay in /stats.
+SHADOW_NOTIFY = _env_bool("SHADOW_NOTIFY", True)
 
 # ---------------------------------------------------------------------------
 # Champion mirrors (geometry challengers, 12.12 deploy)

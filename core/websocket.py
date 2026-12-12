@@ -24,7 +24,7 @@ from bot.formatting import (
     sizing_line,
     trade_plan,
 )
-from bot.notifications import send_signal
+from bot.notifications import chart_keyboard, send_signal
 from config import (
     ATR_STOP_MULT,
     BINGX_WS_URL,
@@ -45,6 +45,7 @@ from config import (
     MIRROR_TP2_MULT,
     MIRROR_TP3_MULT,
     PER_SYMBOL_COOLDOWN_MIN,
+    SHADOW_NOTIFY,
     SHADOW_STRATEGIES,
     SHADOW_MODE,
     TP1_ATR_MULT,
@@ -214,6 +215,29 @@ async def _register_mirrors(
     )
 
 
+def _shadow_text(
+    name: str,
+    symbol: str,
+    bias: str,
+    price: float,
+    levels: dict[str, float],
+) -> str:
+    """A shadow entry message: prominent VIRTUAL marks, same trade plan."""
+    return "\n".join(
+        [
+            f"🧪 <b>ТЕНЬ · {name}</b> — виртуальный тест",
+            signal_header(bias, symbol, "🧪 НЕ КОПИРОВАТЬ"),
+            session_line(),
+            "",
+            trade_plan(price, levels, _TP_FRACTIONS),
+            "",
+            "⚠️ Это виртуальная сделка претендента: она не в трекере "
+            "чемпиона и никуда не отправляется как сигнал. Копит "
+            "собственную статистику до вердикта по порогу.",
+        ]
+    )
+
+
 async def _evaluate_shadow(
     ctx: AppContext,
     symbol: str,
@@ -251,25 +275,49 @@ async def _evaluate_shadow(
         if not setup:
             continue
         label = f"shadow:{name}"
+        shadow_levels = {
+            "tp1": float(levels["tp1"]),
+            "tp2": float(levels["tp2"]),
+            "tp3": float(levels["tp3"]),
+            "stop": float(levels["stop"]),
+        }
         if not shadow.add_signal(
             symbol,
             bias,
             price,
-            float(levels["tp1"]),
-            float(levels["tp2"]),
-            float(levels["tp3"]),
-            float(levels["stop"]),
+            shadow_levels["tp1"],
+            shadow_levels["tp2"],
+            shadow_levels["tp3"],
+            shadow_levels["stop"],
             strategy=label,
         ):
             continue
         logger.info(
-            "SHADOW %s: %s %s entry=%.8g (не отправлено, своя статистика)",
+            "SHADOW %s: %s %s entry=%.8g (виртуально, своя статистика)",
             name,
             symbol,
             bias,
             price,
         )
         record_decision(candidate, label, "shadow_ok", selected=True)
+        # Medium volume: entries are sent to Telegram with VIRTUAL marks;
+        # outcomes stay in /stats and the evening digest.  Mirrors are not
+        # sent at all (they duplicate champion entries 1:1).
+        if SHADOW_NOTIFY and getattr(ctx, "bot", None) is not None:
+            try:
+                await ctx.bot.send_message(
+                    ctx.user_id,
+                    _shadow_text(name, symbol, bias, price, shadow_levels),
+                    reply_markup=chart_keyboard(
+                        ctx.web_url, symbol, shadow_levels, price
+                    ),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Не удалось отправить теневой сигнал %s: %s",
+                    symbol,
+                    exc,
+                )
         break
 
 

@@ -135,6 +135,37 @@ class SignalTextTest(unittest.TestCase):
         "context": {"rsi": 58.2, "adx": 25.3},
     }
 
+    def test_shadow_text_is_clearly_marked(self):
+        from core.websocket import _shadow_text
+
+        text = _shadow_text(
+            "bb_squeeze", "SOL-USDT", "UP", 100_250.5, LEVELS
+        )
+        self.assertIn("🧪 <b>ТЕНЬ · bb_squeeze</b>", text)
+        self.assertIn("НЕ КОПИРОВАТЬ", text)
+        self.assertIn("виртуальный тест", text)
+        self.assertIn("<b>SOL-USDT</b>", text)
+        # The full aligned trade plan is included, like a real signal.
+        self.assertIn("<code>", text)
+        self.assertIn("TP1", text)
+        self.assertTrue(text.endswith("вердикта по порогу."))
+
+    def test_chart_keyboard_carries_levels_and_time(self):
+        from bot.notifications import chart_keyboard
+
+        keyboard = chart_keyboard(
+            "https://example.onrender.com",
+            "SOL-USDT",
+            LEVELS,
+            100_250.5,
+        )
+        self.assertIsNotNone(keyboard)
+        url = keyboard.inline_keyboard[0][0].url
+        self.assertIn("https://example.onrender.com/chart/SOL-USDT", url)
+        self.assertIn("t=", url)
+        self.assertIn("tp1", url)
+        self.assertIsNone(chart_keyboard("", "SOL-USDT", LEVELS, 100.0))
+
     def test_indicator_text_layout(self):
         text = _indicator_text(
             "BTC-USDT",
