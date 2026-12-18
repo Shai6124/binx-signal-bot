@@ -275,11 +275,15 @@ async def _evaluate_shadow(
         if not setup:
             continue
         label = f"shadow:{name}"
+        # The full level set: the trade-plan template also reads risk_pct
+        # and rr1, not just the prices (the KeyError 'risk_pct' bug).
         shadow_levels = {
             "tp1": float(levels["tp1"]),
             "tp2": float(levels["tp2"]),
             "tp3": float(levels["tp3"]),
             "stop": float(levels["stop"]),
+            "risk_pct": float(levels["risk_pct"]),
+            "rr1": float(levels["rr1"]),
         }
         if not shadow.add_signal(
             symbol,
