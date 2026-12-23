@@ -146,6 +146,33 @@ class WebChartTest(unittest.TestCase):
         self.assertIn("active", payload)
         self.assertIn("server_time", payload)
 
+    def test_journal_tail_serves_last_lines_only(self):
+        import tempfile
+        from pathlib import Path
+
+        import core.journal as journal_module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "journal.jsonl"
+            with (
+                patch.object(journal_module, "SIGNAL_JOURNAL", True),
+                patch.object(journal_module, "SIGNAL_JOURNAL_FILE", path),
+            ):
+                for index in range(10):
+                    journal_module._append({"event": "outcome", "i": index})
+            with patch("web.app.SIGNAL_JOURNAL_FILE", path):
+                full = self.client.get("/api/journal")
+                self.assertEqual(full.status_code, 200)
+                self.assertEqual(len(full.text.strip().splitlines()), 10)
+                tailed = self.client.get("/api/journal", params={"tail": 3})
+                self.assertEqual(tailed.status_code, 200)
+                lines = tailed.text.strip().splitlines()
+                self.assertEqual(len(lines), 3)
+                # The tail is the END of the file, not the beginning.
+                import json
+
+                self.assertEqual(json.loads(lines[-1])["i"], 9)
+
 
 if __name__ == "__main__":
     unittest.main()

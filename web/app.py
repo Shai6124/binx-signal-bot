@@ -176,18 +176,38 @@ async def health_alias():
 
 
 @app.get("/api/journal")
-async def api_journal():
-    """Download the signal-DNA journal (JSONL), so epochs are never lost."""
+async def api_journal(tail: int = 0):
+    """Download the signal-DNA journal (JSONL), so epochs are never lost.
+
+    ``?tail=N`` serves only the last N lines: the daily checks need the
+    recent window, and full-file downloads were eating the free Render
+    bandwidth (5 GB/month).  Default remains the whole file.
+    """
     path = Path(SIGNAL_JOURNAL_FILE)
     if not path.exists():
-        return Response(
-            content="", media_type="application/x-ndjson"
+        return Response(content="", media_type="application/x-ndjson")
+    if tail <= 0:
+        return FileResponse(
+            path,
+            media_type="application/x-ndjson",
+            filename="signal_journal.jsonl",
         )
-    return FileResponse(
-        path,
-        media_type="application/x-ndjson",
-        filename="signal_journal.jsonl",
-    )
+    try:
+        with path.open("rb") as file:
+            file.seek(0, 2)
+            size = file.tell()
+            chunk = min(size, max(tail, 1) * 4096)
+            file.seek(max(0, size - chunk))
+            blob = file.read()
+        lines = blob.splitlines(keepends=True)
+        if len(lines) > max(tail, 1):
+            lines = lines[-max(tail, 1):]
+        return Response(
+            content=b"".join(lines), media_type="application/x-ndjson"
+        )
+    except OSError as exc:
+        logger.warning("Не удалось отдать журнал: %s", exc)
+        return Response(content="", media_type="application/x-ndjson")
 
 
 @app.get("/api/stats")
