@@ -269,9 +269,14 @@ class TrackerTest(unittest.TestCase):
         self.assertTrue(self._add(strategy="indicator"))
         self.tracker.update_price("BTC-USDT", 107.5)
         text = self.tracker.get_stats_text(self.tracker.session_started_at)
-        self.assertIn("По стратегиям", text)
+        # All strategies shown with horizon badges.
+        self.assertIn("⚡", text)
+        self.assertIn("📊", text)  # intraday badge
         self.assertIn("indicator", text)
         self.assertIn("+1.85R", text)
+        # Idle strategies show dashes, not empty rows.
+        self.assertIn("vwap_reversion", text)
+        self.assertIn("—", text)
 
     def test_invalid_levels_rejected(self):
         self.assertFalse(self._add(tp1=99.0))

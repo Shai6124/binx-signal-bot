@@ -90,6 +90,8 @@ class SignalTracker:
     def _load_stats(self) -> dict[str, Any]:
         stats = _new_stats()
         strategies: dict[str, Any] = {}
+        horizons: dict[str, Any] = {}
+        loaded: dict | None = None
         if os.path.exists(self.stats_file):
             try:
                 with open(self.stats_file, "r", encoding="utf-8") as f:
@@ -116,7 +118,31 @@ class SignalTracker:
         # Per-strategy PnL counters: every "indicator" (indicator / smc /
         # optional strategies) tracks its own outcome mix.
         self.strategy_stats = strategies
+        # Per-horizon counters: scalp / intraday / swing.
+        self.horizon_stats: dict[str, Any] = self._load_horizon_stats(loaded)
         return stats
+
+    @staticmethod
+    def _load_horizon_stats(loaded: dict | None) -> dict[str, Any]:
+        horizons: dict[str, Any] = {}
+        raw = (loaded or {}).get("horizons")
+        if isinstance(raw, dict):
+            for name, item in raw.items():
+                if isinstance(item, dict):
+                    bucket = _new_stats()
+                    bucket.update(
+                        {k: item[k] for k in _STATS_DEFAULTS if k in item}
+                    )
+                    horizons[str(name)] = bucket
+        return horizons
+
+    def _horizon_bucket(self, horizon: str) -> dict[str, Any]:
+        name = horizon if horizon in ("scalp", "intraday", "swing") else "scalp"
+        bucket = self.horizon_stats.get(name)
+        if bucket is None:
+            bucket = _new_stats()
+            self.horizon_stats[name] = bucket
+        return bucket
 
     def _migrate_orphan_pending(self) -> None:
         """Clean up ``pending`` left by versions without active-signal storage."""
@@ -188,6 +214,7 @@ class SignalTracker:
     def _save_stats(self) -> None:
         payload = dict(self.global_stats)
         payload["strategies"] = self.strategy_stats
+        payload["horizons"] = self.horizon_stats
         self._atomic_write(self.stats_file, payload)
 
     def _save_active(self) -> None:
@@ -361,6 +388,7 @@ class SignalTracker:
         tp3: float,
         stop: float,
         strategy: str = "indicator",
+        horizon: str = "scalp",
     ) -> bool:
         if self.has_active_signal(symbol):
             return False
@@ -399,6 +427,7 @@ class SignalTracker:
         signal = {
             "id": uuid.uuid4().hex[:12],
             "strategy": strategy or "indicator",
+            "horizon": horizon if horizon in ("scalp", "intraday", "swing") else "scalp",
             "tp1_stop_fraction": tp1_stop_fraction,
             "tp2_stop_fraction": tp2_stop_fraction,
             "direction": direction,
@@ -427,6 +456,9 @@ class SignalTracker:
         bucket = self._strategy_bucket(signal["strategy"])
         bucket["total"] += 1
         bucket["pending"] += 1
+        hb = self._horizon_bucket(signal["horizon"])
+        hb["total"] += 1
+        hb["pending"] += 1
         self.global_stats["total"] += 1
         self.global_stats["pending"] += 1
         self.session_stats["total"] += 1
@@ -754,14 +786,22 @@ class SignalTracker:
         self.session_started_at = datetime.now()
 
     def strategy_table_text(self) -> str:
-        """Compact per-strategy table, reused by /stats and the shadow block."""
-        if not self.strategy_stats:
-            return "пока пусто"
-        width = max(len(name) for name in self.strategy_stats)
+        """All registered strategies with their stats (or dashes if idle)."""
+        from strategies.registry import EXTRA_STRATEGIES_MAP
+
+        # Every strategy the bot knows about, including idle ones.
+        all_names = sorted(
+            {"indicator", "smc"} | set(EXTRA_STRATEGIES_MAP.keys())
+        )
+        width = max(len(name) for name in all_names)
         rows = [
             f"{'стратегия':<{width}}  сд  ✅  ❌  ⚖️  ⌛  ⏳  PnL"
         ]
-        for name, bucket in sorted(self.strategy_stats.items()):
+        for name in all_names:
+            bucket = self.strategy_stats.get(name)
+            if bucket is None:
+                rows.append(f"{name:<{width}}   —  —  —  —  —  —     —")
+                continue
             rows.append(
                 f"{name:<{width}}  {bucket['total']:>2}  "
                 f"{bucket['win']:>2}  {bucket['loss']:>2}  "
@@ -806,12 +846,31 @@ class SignalTracker:
             f"{block(self.session_stats)}",
         ]
 
-        if self.strategy_stats:
-            parts += [
-                "",
-                "<b>По стратегиям</b>",
-                self.strategy_table_text(),
-            ]
+        # All strategies grouped by horizon.
+        from config import HORIZON_BADGES
+        parts += [
+            "",
+            f"{HORIZON_BADGES['scalp']} <b>(5m, TTL 8ч)</b>",
+            self.strategy_table_text(),
+        ]
+        # Intraday and swing profiles are not launched yet — placeholders
+        # so the user sees the full picture from day one.
+        for horizon, note in (
+            ("intraday", "ещё не запущены"),
+            ("swing", "ещё не запущены"),
+        ):
+            hb = self.horizon_stats.get(horizon)
+            if hb and hb.get("total", 0) > 0:
+                parts += [
+                    "",
+                    f"{HORIZON_BADGES[horizon]}",
+                    f"<code>сделок: {hb['total']}</code>",
+                ]
+            else:
+                parts += [
+                    "",
+                    f"{HORIZON_BADGES[horizon]} <i>({note})</i>",
+                ]
 
         return "\n".join(parts)
 

@@ -229,6 +229,22 @@ CROSS_CHECK_MAX_DIFF_PCT = _env_float("CROSS_CHECK_MAX_DIFF_PCT", 0.4)
 DIGEST_HOUR_UTC = _env_int("DIGEST_HOUR_UTC", 18)
 
 # ---------------------------------------------------------------------------
+# Signal horizons (visual separation in Telegram)
+# ---------------------------------------------------------------------------
+# Each trading profile belongs to one horizon.  The horizon determines the
+# message style, the stats grouping and the mental mode of the reader.
+# scalp    = minutes to hours   (5m TF, TTL 8h)    -> ⚡
+# intraday = hours to days      (1h TF, TTL 48h)   -> 📊
+# swing    = days to weeks      (4h/1d TF, TTL 7d) -> 🐢
+SIGNAL_HORIZONS = ("scalp", "intraday", "swing")
+
+HORIZON_BADGES = {
+    "scalp": "⚡ <b>СКАЛЬП</b>",
+    "intraday": "📊 <b>ИНТРАДЕЙ</b>",
+    "swing": "🐢 <b>СВИНГ</b>",
+}
+
+# ---------------------------------------------------------------------------
 # Win-stop after TP2 (per-strategy trade management)
 # ---------------------------------------------------------------------------
 # After TP2 the stop trails to this fraction between entry and TP2
