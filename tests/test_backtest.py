@@ -2,9 +2,43 @@ import unittest
 
 import pandas as pd
 
-from backtest.data import gap_stats
+from backtest.data import binance_rows_to_df, binance_symbol, gap_stats
 from backtest.metrics import compute_metrics
 from backtest.simulate import SimulatedTrade
+
+
+class BinanceSourceTest(unittest.TestCase):
+    def test_symbol_mapping(self):
+        self.assertEqual(binance_symbol("BTC-USDT"), "BTCUSDT")
+        self.assertEqual(binance_symbol("eth-usdt"), "ETHUSDT")
+        self.assertEqual(binance_symbol("1000PEPE-USDT"), "1000PEPEUSDT")
+
+    def test_symbol_mapping_rejects_synth(self):
+        for symbol in (
+            "NCFXEUR2USD-USDT",
+            "NCSINASDAQ1002USD-USDT",
+            "NCSKNVDA2USD-USDT",
+            "NCCOGOLD2USD-USDT",
+        ):
+            with self.assertRaises(ValueError):
+                binance_symbol(symbol)
+
+    def test_rows_to_df(self):
+        rows = [
+            [1000, "1.0", "2.0", "0.5", "1.5", "42.0", 3000, "q", 1],
+            [2000, "1.5", "2.5", "1.0", "2.0", "7.0", 4000, "q", 1],
+        ]
+        df = binance_rows_to_df(rows)
+        self.assertIsNotNone(df)
+        self.assertEqual(len(df), 2)
+        self.assertEqual(df.iloc[0]["close"], 1.5)
+        self.assertEqual(df.iloc[1]["volume"], 7.0)
+        self.assertEqual(int(df["time"].iloc[0]), 1000)
+
+    def test_rows_to_df_rejects_garbage(self):
+        self.assertIsNone(binance_rows_to_df([]))
+        self.assertIsNone(binance_rows_to_df("nope"))
+        self.assertIsNone(binance_rows_to_df([[1], [2]]))
 
 
 def make_trade(**overrides) -> SimulatedTrade:

@@ -10,6 +10,93 @@ from core.api import get_all_tickers, get_klines
 
 logger = logging.getLogger(__name__)
 
+# --- Binance as an alternative history source -------------------------------
+#
+# BingX keeps only ~45 days of 5m candles, which starves the scalping
+# horizon of statistics.  Binance spot has years of 1m/5m/15m/1h history for
+# the same majors and needs no API key.  Prices match BingX within the
+# divergence the live bot already tolerates (<0.4% for majors), and every
+# volume filter in the strategy layer is a ratio (current/rolling-average of
+# the same symbol), so the larger Binance volume scale does not distort it.
+#
+# Synthetic instruments (NCFX*/NCSI*/NCSK*/NCCO* - forex, indices, stocks,
+# metals) exist only on BingX and have no Binance equivalent.
+
+BINANCE_KLINES_URL = "https://api.binance.com/api/v3/klines"
+SYNTH_PREFIXES = ("NCFX", "NCSI", "NCSK", "NCCO")
+
+
+def binance_symbol(symbol: str) -> str:
+    """Map a BingX symbol like BTC-USDT to the Binance spot BTCUSDT."""
+    if symbol.upper().startswith(SYNTH_PREFIXES):
+        raise ValueError(
+            f"{symbol}: синтетический инструмент BingX, на Binance его нет"
+        )
+    base = symbol.upper().replace("-SWAP", "")
+    if not base.endswith("-USDT"):
+        raise ValueError(f"{symbol}: ожидалась пара вида BASE-USDT")
+    return base.replace("-", "")
+
+
+def binance_rows_to_df(rows) -> pd.DataFrame | None:
+    """Parse Binance kline rows into the same schema as BingX klines."""
+    if not isinstance(rows, list) or not rows:
+        return None
+    try:
+        df = pd.DataFrame(rows)
+        out = pd.DataFrame(
+            {
+                "time": df[0].astype("int64"),
+                "open": df[1].astype(float),
+                "high": df[2].astype(float),
+                "low": df[3].astype(float),
+                "close": df[4].astype(float),
+                "volume": df[5].astype(float),
+            }
+        )
+    except Exception:
+        return None
+    if len(out) < 2:
+        return None
+    return (
+        out.sort_values("time")
+        .drop_duplicates(subset=["time"], keep="last")
+        .reset_index(drop=True)
+    )
+
+
+async def get_binance_klines(
+    session: aiohttp.ClientSession,
+    bsymbol: str,
+    interval: str,
+    limit: int = 1000,
+    start_time: int | None = None,
+) -> pd.DataFrame | None:
+    """Fetch spot klines from Binance with a small retry on errors."""
+    params: dict[str, str | int] = {
+        "symbol": bsymbol,
+        "interval": interval,
+        "limit": limit,
+    }
+    if start_time is not None:
+        params["startTime"] = int(start_time)
+    for attempt in range(3):
+        try:
+            async with session.get(BINANCE_KLINES_URL, params=params) as r:
+                r.raise_for_status()
+                rows = await r.json()
+            return binance_rows_to_df(rows)
+        except Exception as exc:
+            if attempt < 2:
+                logger.warning(
+                    "Binance klines %s %s, повтор: %s", bsymbol, interval, exc
+                )
+                await asyncio.sleep(1.0)
+                continue
+            logger.error("Binance klines %s %s: %s", bsymbol, interval, exc)
+            return None
+    return None
+
 INTERVAL_MS = {
     "1m": 60 * 1000,
     "5m": 5 * 60 * 1000,
@@ -73,8 +160,10 @@ async def fetch_interval(
     end_ms: int,
     cache_dir: str | Path,
     refresh: bool = False,
+    source: str = "bingx",
 ) -> pd.DataFrame | None:
     """Fetch a historical range with pagination and a local pickle cache."""
+    bsymbol = binance_symbol(symbol) if source == "binance" else None
     cache = _cache_path(cache_dir, symbol, interval)
     if cache.exists() and not refresh:
         try:
@@ -103,9 +192,14 @@ async def fetch_interval(
     cursor = start_ms
     step = INTERVAL_MS[interval]
     while cursor < end_ms:
-        frame = await get_klines(
-            session, symbol, interval, limit=1000, start_time=cursor
-        )
+        if source == "binance":
+            frame = await get_binance_klines(
+                session, bsymbol, interval, limit=1000, start_time=cursor
+            )
+        else:
+            frame = await get_klines(
+                session, symbol, interval, limit=1000, start_time=cursor
+            )
         if frame is None or len(frame) < 2:
             break
         frames.append(frame)
@@ -159,13 +253,21 @@ async def load_symbol_data(
     cache_dir: str | Path,
     refresh: bool = False,
     intervals: tuple[str, ...] = ("5m", "15m", "1h"),
+    source: str = "bingx",
 ) -> dict[str, pd.DataFrame] | None:
     data: dict[str, pd.DataFrame] = {}
     for interval in intervals:
         warmup = WARMUP_DAYS.get(interval, 1)
         start_ms = end_ms - (days + warmup) * 86_400_000
         frame = await fetch_interval(
-            session, symbol, interval, start_ms, end_ms, cache_dir, refresh
+            session,
+            symbol,
+            interval,
+            start_ms,
+            end_ms,
+            cache_dir,
+            refresh,
+            source=source,
         )
         if frame is None or len(frame) < 60:
             logger.warning(
@@ -188,6 +290,7 @@ async def load_all_symbols(
     refresh: bool = False,
     intervals: tuple[str, ...] = ("5m", "15m", "1h"),
     concurrency: int = 3,
+    source: str = "bingx",
 ) -> dict[str, dict[str, pd.DataFrame]]:
     """Load all symbols with a small concurrency limit.
 
@@ -209,6 +312,7 @@ async def load_all_symbols(
                 cache_dir,
                 refresh,
                 intervals,
+                source=source,
             )
             if data is not None:
                 result[symbol] = data

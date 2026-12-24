@@ -138,29 +138,48 @@ async def get_klines(
         params["startTime"] = int(start_time)
 
     url = f"{BINGX_BASE}/openApi/swap/v3/quote/klines"
-    for attempt in range(2):
+    # BingX 100410 = "Too many requests".  Раньше здесь сразу возвращался
+    # None и кандидат терялся; теперь ждём и пробуем снова с нарастающей
+    # паузой (0.5s -> 1s -> 2s -> 4s -> 8s, максимум 5 попыток).
+    rate_limit_delay = 0.5
+    for attempt in range(5):
         try:
             await asyncio.sleep(0.2)
             async with session.get(url, params=params) as r:
                 r.raise_for_status()
                 payload = await r.json()
 
-            if payload.get("code") not in (0, None):
+            code = payload.get("code")
+            if code in (0, None):
+                df = parse_klines(payload.get("data") or [])
+                if df is None:
+                    logger.debug(
+                        "BingX klines %s %s: пустой/битый ответ", symbol, interval
+                    )
+                return df
+
+            if code == 100410:
                 logger.warning(
-                    "BingX klines %s %s: code=%s msg=%s",
+                    "BingX klines %s %s: rate limit, жду %.1fs (попытка %d/5)",
                     symbol,
                     interval,
-                    payload.get("code"),
-                    payload.get("msg"),
+                    rate_limit_delay,
+                    attempt + 1,
                 )
-                return None
+                await asyncio.sleep(rate_limit_delay)
+                rate_limit_delay = min(rate_limit_delay * 2, 8.0)
+                continue
 
-            df = parse_klines(payload.get("data") or [])
-            if df is None:
-                logger.debug("BingX klines %s %s: пустой/битый ответ", symbol, interval)
-            return df
+            logger.warning(
+                "BingX klines %s %s: code=%s msg=%s",
+                symbol,
+                interval,
+                code,
+                payload.get("msg"),
+            )
+            return None
         except Exception as exc:
-            if attempt == 0:
+            if attempt < 4:
                 logger.warning(
                     "Ошибка klines %s %s, повтор: %s", symbol, interval, exc
                 )

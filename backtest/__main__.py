@@ -91,6 +91,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--cache", default="backtest_cache", help="папка кэша свечей"
     )
     parser.add_argument(
+        "--source",
+        choices=("bingx", "binance"),
+        default="bingx",
+        help=(
+            "источник истории: bingx (5m только ~45 дней) или binance "
+            "(годы 1m/5m для крипто-мажоров; синтетика BingX там отсутствует)"
+        ),
+    )
+    parser.add_argument(
         "--refresh", action="store_true", help="перекачать историю"
     )
     parser.add_argument(
@@ -102,6 +111,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-ob-atr", type=float, default=None)
     parser.add_argument(
         "--no-smc", action="store_true", help="отключить SMC в прогоне"
+    )
+    parser.add_argument(
+        "--max-risk-pct",
+        type=float,
+        default=None,
+        help=(
+            "лимит ширины стопа в % от цены (по умолчанию из config = 3%). "
+            "На старших ТФ дневной ATR шире: для 4h попробуйте 5-6, "
+            "для 1d — 8-10. Это геометрия стопа, а не риск на счёт: "
+            "PnL считается в R"
+        ),
     )
     parser.add_argument(
         "--max-active", type=int, default=None, help="лимит активных сделок"
@@ -169,6 +189,21 @@ async def _run(args: argparse.Namespace) -> int:
     if args.folds < 0:
         raise SystemExit("--folds не может быть отрицательным")
 
+    if args.source == "binance":
+        # Keep Binance candles in a separate cache so they never mix with
+        # BingX history for the same symbol.
+        if args.cache == "backtest_cache":
+            args.cache = "backtest_cache_binance"
+        for symbol in args.symbols.split(","):
+            symbol = symbol.strip().upper()
+            if not symbol or symbol == "AUTO":
+                continue
+            if symbol.startswith(("NCFX", "NCSI", "NCSK", "NCCO")):
+                raise SystemExit(
+                    f"{symbol}: синтетика BingX на Binance не существует. "
+                    "Для неё доступен только --source bingx."
+                )
+
     end_ms = _end_ms(args.end)
     start_ms = end_ms - args.days * 86_400_000
     # Intervals depend on the analysis timeframe: each mode needs the
@@ -205,6 +240,7 @@ async def _run(args: argparse.Namespace) -> int:
             refresh=args.refresh,
             intervals=intervals,
             concurrency=args.concurrency,
+            source=args.source,
         )
 
     series_by_symbol: dict[str, SymbolSeries] = {}
@@ -235,7 +271,14 @@ async def _run(args: argparse.Namespace) -> int:
         config_overrides["max_ob_atr"] = args.max_ob_atr
     if args.no_smc:
         config_overrides["use_smc"] = False
-    config = replace(StrategyConfig(), **config_overrides)
+    base_config = StrategyConfig()
+    if args.max_risk_pct is not None:
+        if not (0 < args.max_risk_pct <= 20):
+            raise SystemExit("--max-risk-pct должен быть в диапазоне (0, 20]")
+        config_overrides["levels"] = replace(
+            base_config.levels, max_risk_pct=args.max_risk_pct
+        )
+    config = replace(base_config, **config_overrides)
 
     params = BacktestParams(
         start_ms=start_ms,
