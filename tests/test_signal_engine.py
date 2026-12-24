@@ -175,7 +175,7 @@ class SyntheticBacktestTest(unittest.TestCase):
         trigger = Trigger(
             symbol="TEST-USDT",
             time_ms=trigger_time,
-            index_5m=35,
+            index=35,
             outcome_index=35,
             price=100.0,
             row=make_row(

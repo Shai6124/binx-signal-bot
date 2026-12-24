@@ -68,6 +68,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--tf",
+        choices=("5m", "1h", "4h", "1d"),
+        default="5m",
+        help=(
+            "таймфрейм анализа: 5m=скальп, 1h=интрадей, 4h=свинг, 1d=позиция; "
+            "направление берётся со следующего старшего ТФ"
+        ),
+    )
+    parser.add_argument(
         "--folds", type=int, default=4, help="walk-forward фолды (0 = выкл)"
     )
     parser.add_argument(
@@ -150,11 +159,20 @@ async def _run(args: argparse.Namespace) -> int:
 
     end_ms = _end_ms(args.end)
     start_ms = end_ms - args.days * 86_400_000
-    intervals = (
-        ("1m", "5m", "15m", "1h")
-        if args.mode == "pump"
-        else ("5m", "15m", "1h")
-    )
+    # Intervals depend on the analysis timeframe: each mode needs the
+    # analysis candles plus the higher-timeframe direction data.
+    if args.mode == "pump":
+        intervals = ("1m", "5m", "15m", "1h")
+    elif args.tf == "5m":
+        intervals = ("5m", "15m", "1h")
+    elif args.tf == "1h":
+        intervals = ("1h", "4h")
+    elif args.tf == "4h":
+        intervals = ("4h", "1d")
+    elif args.tf == "1d":
+        intervals = ("1d",)
+    else:
+        raise SystemExit(f"Неподдерживаемый --tf: {args.tf}")
 
     timeout = aiohttp.ClientTimeout(total=90)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -184,9 +202,10 @@ async def _run(args: argparse.Namespace) -> int:
                 symbol,
                 item,
                 args.mode,
+                tf=args.tf,
                 feature_max_entry_atr=max(1.5, args.max_entry_atr or 0.0),
             )
-        except ValueError as exc:
+        except (ValueError, KeyError) as exc:
             print(f"{symbol}: {exc}", file=sys.stderr)
 
     if not series_by_symbol:
@@ -210,6 +229,7 @@ async def _run(args: argparse.Namespace) -> int:
         start_ms=start_ms,
         end_ms=end_ms,
         trigger_mode=args.mode,
+        analysis_tf=args.tf,
     )
     params_overrides: dict = {}
     if args.max_active is not None:

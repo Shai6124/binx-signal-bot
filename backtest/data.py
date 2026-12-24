@@ -14,11 +14,22 @@ INTERVAL_MS = {
     "1m": 60 * 1000,
     "5m": 5 * 60 * 1000,
     "15m": 15 * 60 * 1000,
+    "30m": 30 * 60 * 1000,
     "1h": 60 * 60 * 1000,
+    "4h": 4 * 60 * 60 * 1000,
+    "1d": 24 * 60 * 60 * 1000,
 }
 
 # Extra history so EMA50/ATR are already warm at the first simulated candle.
-WARMUP_DAYS = {"1m": 1, "5m": 2, "15m": 4, "1h": 7}
+WARMUP_DAYS = {
+    "1m": 1,
+    "5m": 2,
+    "15m": 4,
+    "30m": 5,
+    "1h": 7,
+    "4h": 30,
+    "1d": 60,
+}
 
 # More than 2% missing candles between the first and the last timestamp is
 # treated as a data hole: the range is used, but never cached.

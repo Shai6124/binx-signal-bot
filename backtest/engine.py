@@ -10,6 +10,7 @@ from typing import Iterable
 import numpy as np
 import pandas as pd
 
+from backtest.data import INTERVAL_MS
 from backtest.metrics import (
     all_group_metrics,
     compute_metrics,
@@ -121,11 +122,23 @@ TRADE_FIELDS = [
 ]
 
 
+# Analysis timeframe -> direction timeframe mapping.
+# 5m analysis uses 15m+1h for direction (both must agree).
+# 1h analysis uses 4h.  4h uses 1d.  1d uses 1d (self-bias).
+TF_DIRECTION = {
+    "5m": ("15m", "1h"),
+    "1h": ("4h",),
+    "4h": ("1d",),
+    "1d": ("1d",),
+}
+
+
 @dataclass(frozen=True)
 class BacktestParams:
     start_ms: int
     end_ms: int
     trigger_mode: str = "pump"
+    analysis_tf: str = "5m"
     ttl_hours: float = SIGNAL_TTL_HOURS
     tp_fractions: tuple[float, float, float] = (
         TP1_CLOSE,
@@ -153,7 +166,7 @@ class BacktestParams:
 class Trigger:
     symbol: str
     time_ms: int
-    index_5m: int
+    index: int
     outcome_index: int
     price: float
     row: FeatureRow
@@ -164,24 +177,20 @@ class SymbolSeries:
     symbol: str
     data: dict[str, pd.DataFrame]
     mode: str
+    tf: str = "5m"
     feature_max_entry_atr: float = 1.5
     feature_max_risk_pct: float = 10.0
-    df_5m: pd.DataFrame = field(init=False)
+    df: pd.DataFrame = field(init=False)
     prepared: pd.DataFrame = field(init=False)
-    times_5m: np.ndarray = field(init=False)
-    open_5m: np.ndarray = field(init=False)
-    high_5m: np.ndarray = field(init=False)
-    low_5m: np.ndarray = field(init=False)
-    close_5m: np.ndarray = field(init=False)
-    times_15m: np.ndarray = field(init=False)
-    bias_15m: np.ndarray = field(init=False)
-    times_1h: np.ndarray = field(init=False)
-    bias_1h: np.ndarray = field(init=False)
-    times_1m: np.ndarray = field(init=False)
-    open_1m: np.ndarray = field(init=False)
-    high_1m: np.ndarray = field(init=False)
-    low_1m: np.ndarray = field(init=False)
-    close_1m: np.ndarray = field(init=False)
+    times: np.ndarray = field(init=False)
+    open: np.ndarray = field(init=False)
+    high: np.ndarray = field(init=False)
+    low: np.ndarray = field(init=False)
+    close: np.ndarray = field(init=False)
+    tf_step_ms: int = field(init=False)
+    dir_series: list = field(init=False)
+    times_pump: np.ndarray = field(init=False)
+    close_pump: np.ndarray = field(init=False)
     out_times: np.ndarray = field(init=False)
     out_open: np.ndarray = field(init=False)
     out_high: np.ndarray = field(init=False)
@@ -190,82 +199,93 @@ class SymbolSeries:
     out_step: int = field(init=False)
 
     def __post_init__(self) -> None:
-        self.df_5m = self.data["5m"].sort_values("time").reset_index(drop=True)
-        self.prepared = prepare_indicators(self.df_5m)
-        self.times_5m = self.df_5m["time"].to_numpy(dtype=np.int64)
-        self.open_5m = self.df_5m["open"].to_numpy(dtype=float)
-        self.high_5m = self.df_5m["high"].to_numpy(dtype=float)
-        self.low_5m = self.df_5m["low"].to_numpy(dtype=float)
-        self.close_5m = self.df_5m["close"].to_numpy(dtype=float)
+        # Analysis timeframe data: the engine runs on these candles.
+        self.df = (
+            self.data[self.tf].sort_values("time").reset_index(drop=True)
+        )
+        self.prepared = prepare_indicators(self.df)
+        self.times = self.df["time"].to_numpy(dtype=np.int64)
+        self.open = self.df["open"].to_numpy(dtype=float)
+        self.high = self.df["high"].to_numpy(dtype=float)
+        self.low = self.df["low"].to_numpy(dtype=float)
+        self.close = self.df["close"].to_numpy(dtype=float)
+        self.tf_step_ms = INTERVAL_MS[self.tf]
 
-        df_15m = self.data["15m"].sort_values("time").reset_index(drop=True)
-        self.times_15m = df_15m["time"].to_numpy(dtype=np.int64)
-        self.bias_15m = timeframe_bias(df_15m).to_numpy()
+        # Direction timeframe(s): EMA50 bias on the higher TF(s).
+        # For 5m analysis both 15m AND 1h must agree.
+        self.dir_series = []
+        for dir_tf in TF_DIRECTION.get(self.tf, ("1h",)):
+            df_dir = self.data.get(dir_tf)
+            if df_dir is None or df_dir.empty:
+                continue
+            df_dir = df_dir.sort_values("time").reset_index(drop=True)
+            dir_times = df_dir["time"].to_numpy(dtype=np.int64)
+            dir_bias = timeframe_bias(df_dir).to_numpy()
+            dir_step = INTERVAL_MS.get(dir_tf, 3_600_000)
+            self.dir_series.append((dir_times, dir_bias, dir_step))
 
-        df_1h = self.data["1h"].sort_values("time").reset_index(drop=True)
-        self.times_1h = df_1h["time"].to_numpy(dtype=np.int64)
-        self.bias_1h = timeframe_bias(df_1h).to_numpy()
-
+        # 1m data for the pump trigger (separate from analysis TF).
         df_1m = self.data.get("1m")
-        if df_1m is not None:
+        if df_1m is not None and not df_1m.empty:
             df_1m = df_1m.sort_values("time").reset_index(drop=True)
-            self.times_1m = df_1m["time"].to_numpy(dtype=np.int64)
-            self.open_1m = df_1m["open"].to_numpy(dtype=float)
-            self.high_1m = df_1m["high"].to_numpy(dtype=float)
-            self.low_1m = df_1m["low"].to_numpy(dtype=float)
-            self.close_1m = df_1m["close"].to_numpy(dtype=float)
+            self.times_pump = df_1m["time"].to_numpy(dtype=np.int64)
+            self.close_pump = df_1m["close"].to_numpy(dtype=float)
         else:
-            self.times_1m = np.array([], dtype=np.int64)
-            self.open_1m = np.array([], dtype=float)
-            self.high_1m = np.array([], dtype=float)
-            self.low_1m = np.array([], dtype=float)
-            self.close_1m = np.array([], dtype=float)
+            self.times_pump = np.array([], dtype=np.int64)
+            self.close_pump = np.array([], dtype=float)
 
-        if self.mode == "pump":
-            if len(self.times_1m) < 2:
-                raise ValueError(f"{self.symbol}: для pump-режима нет 1m данных")
-            self.out_times = self.times_1m
-            self.out_open = self.open_1m
-            self.out_high = self.high_1m
-            self.out_low = self.low_1m
-            self.out_close = self.close_1m
+        # Outcome advancement: pump mode uses 1m candles, everything
+        # else uses the analysis timeframe's own candles.
+        if self.mode == "pump" and "1m" in self.data:
+            df_1m = self.data["1m"].sort_values("time").reset_index(drop=True)
+            self.out_times = df_1m["time"].to_numpy(dtype=np.int64)
+            self.out_open = df_1m["open"].to_numpy(dtype=float)
+            self.out_high = df_1m["high"].to_numpy(dtype=float)
+            self.out_low = df_1m["low"].to_numpy(dtype=float)
+            self.out_close = df_1m["close"].to_numpy(dtype=float)
             self.out_step = ONE_MIN_MS
         else:
-            self.out_times = self.times_5m
-            self.out_open = self.open_5m
-            self.out_high = self.high_5m
-            self.out_low = self.low_5m
-            self.out_close = self.close_5m
-            self.out_step = FIVE_MIN_MS
+            self.out_times = self.times
+            self.out_open = self.open
+            self.out_high = self.high
+            self.out_low = self.low
+            self.out_close = self.close
+            self.out_step = self.tf_step_ms
 
-    def index_5m_at(self, time_ms: int) -> int:
-        """Latest 5m candle that is fully closed at ``time_ms``."""
+    def index_at(self, time_ms: int) -> int:
+        """Latest analysis-TF candle that is fully closed at ``time_ms``."""
         return int(
-            np.searchsorted(self.times_5m, time_ms - FIVE_MIN_MS, side="right")
+            np.searchsorted(
+                self.times, time_ms - self.tf_step_ms, side="right"
+            )
         ) - 1
 
     def bias_at(self, time_ms: int) -> str | None:
-        """15m and 1h EMA50 bias using only candles closed at ``time_ms``."""
-        i15 = int(
-            np.searchsorted(
-                self.times_15m, time_ms - 15 * 60 * 1000, side="right"
-            )
-        ) - 1
-        i1h = int(
-            np.searchsorted(
-                self.times_1h, time_ms - 60 * 60 * 1000, side="right"
-            )
-        ) - 1
-        if i15 < 51 or i1h < 51:
-            return None
-        short = self.bias_15m[i15]
-        long = self.bias_1h[i1h]
-        if short in ("UP", "DOWN") and short == long:
-            return str(short)
-        return None
+        """Direction TF bias using only candles closed at ``time_ms``.
+
+        All direction TFs must agree.  For 5m analysis, both the 15m
+        and the 1h EMA50 must point the same way.
+        """
+        result: str | None = None
+        for dir_times, dir_bias, dir_step in self.dir_series:
+            idx = int(
+                np.searchsorted(
+                    dir_times, time_ms - dir_step, side="right"
+                )
+            ) - 1
+            if idx < 51:
+                return None
+            value = dir_bias[idx]
+            if value not in ("UP", "DOWN"):
+                return None
+            if result is None:
+                result = str(value)
+            elif result != value:
+                return None
+        return result
 
     def build_row(
-        self, time_ms: int, index_5m: int, price: float, bias: str | None
+        self, time_ms: int, index: int, price: float, bias: str | None
     ) -> FeatureRow:
         when = datetime.fromtimestamp(
             time_ms / 1000, tz=timezone.utc
@@ -284,7 +304,7 @@ class SymbolSeries:
             )
             return features_from_candidate(candidate, time_ms)
 
-        context = market_context_at(self.prepared, index_5m)
+        context = market_context_at(self.prepared, index)
         if context is None:
             candidate = Candidate(
                 symbol=self.symbol,
@@ -333,19 +353,16 @@ class SymbolSeries:
             smc = None
             indicator = None
         else:
-            closed_5m = self.df_5m.iloc[: index_5m + 1]
+            closed = self.df.iloc[: index + 1]
             smc = FullSMCStrategy.check_full_setup(
-                closed_5m, None, is_up, htf_bias=bias
+                closed, None, is_up, htf_bias=bias
             )
-            # The indicator scorer only reads ``prepared[index]``; passing the
-            # full frame satisfies its length guard without leaking future
-            # rows into the calculation.
             indicator = check_indicator_strategy(
-                self.df_5m,
+                self.df,
                 is_up,
                 context=context,
                 prepared=self.prepared,
-                index=index_5m,
+                index=index,
             )
 
         candidate = Candidate(
@@ -445,17 +462,17 @@ def build_triggers(
     for symbol, series in series_by_symbol.items():
         before = len(triggers)
         if params.trigger_mode == "pump":
-            if len(series.times_1m) < 2:
+            if len(series.times_pump) < 2:
                 logger.warning("%s: нет 1m данных, пропуск", symbol)
                 continue
             k = max(1, int(round(params.pump_window_sec / 60)))
             last_trigger = -10**18
-            for j in range(k, len(series.times_1m)):
-                time_ms = int(series.times_1m[j]) + ONE_MIN_MS
+            for j in range(k, len(series.times_pump)):
+                time_ms = int(series.times_pump[j]) + ONE_MIN_MS
                 if time_ms < params.start_ms or time_ms > params.end_ms:
                     continue
-                ref = float(series.close_1m[j - k])
-                current = float(series.close_1m[j])
+                ref = float(series.close_pump[j - k])
+                current = float(series.close_pump[j])
                 if ref <= 0:
                     continue
                 change = (current - ref) / ref
@@ -465,34 +482,34 @@ def build_triggers(
                     continue
                 last_trigger = time_ms
 
-                index_5m = series.index_5m_at(time_ms)
-                if index_5m < 34:
+                index = series.index_at(time_ms)
+                if index < 34:
                     continue
                 bias = series.bias_at(time_ms)
-                row = series.build_row(time_ms, index_5m, current, bias)
+                row = series.build_row(time_ms, index, current, bias)
                 triggers.append(
                     Trigger(
                         symbol=symbol,
                         time_ms=time_ms,
-                        index_5m=index_5m,
+                        index=index,
                         outcome_index=j,
                         price=current,
                         row=row,
                     )
                 )
         else:
-            for i in range(34, len(series.times_5m)):
-                time_ms = int(series.times_5m[i]) + FIVE_MIN_MS
+            for i in range(34, len(series.times)):
+                time_ms = int(series.times[i]) + series.tf_step_ms
                 if time_ms < params.start_ms or time_ms > params.end_ms:
                     continue
                 bias = series.bias_at(time_ms)
-                price = float(series.close_5m[i])
+                price = float(series.close[i])
                 row = series.build_row(time_ms, i, price, bias)
                 triggers.append(
                     Trigger(
                         symbol=symbol,
                         time_ms=time_ms,
-                        index_5m=i,
+                        index=i,
                         outcome_index=i,
                         price=price,
                         row=row,
