@@ -205,6 +205,12 @@ SYMBOLS_WHITELIST = tuple(
     if item.strip()
 )
 
+# Bandwidth guard: when set, every web path except /health and /robots.txt
+# requires ?token=... or the bt_token cookie.  The Telegram chart button
+# carries the token in its link and the chart page plants the cookie for
+# subresources (static, candle polling).  Public crawlers get a tiny 403.
+WEB_TOKEN = _env_str("WEB_TOKEN", "")
+
 # ---------------------------------------------------------------------------
 # Cross-exchange sanity check
 # ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ from config import (
     TP1_CLOSE,
     TP2_CLOSE,
     TP3_CLOSE,
+    WEB_TOKEN,
     WEB_URL,
 )
 from core.api import get_klines, get_realtime_price
@@ -25,6 +26,65 @@ from web.templates import HTML_TEMPLATE
 
 logger = logging.getLogger(__name__)
 app = FastAPI(title="BingX Signal Chart")
+
+# ---------------------------------------------------------------------------
+# Bandwidth gate + crawler block (Render free tier: 5 GB/month shared by
+# the whole workspace; public URLs get scanned relentlessly).
+# ---------------------------------------------------------------------------
+_OPEN_PREFIXES = ("/health", "/robots.txt")
+_CRAWLER_MARKERS = (
+    "bot",
+    "crawl",
+    "spider",
+    "slurp",
+    "headless",
+    "curl/",
+    "wget",
+    "python-requests",
+)
+
+
+@app.middleware("http")
+async def bandwidth_gate(request, call_next):
+    user_agent = (request.headers.get("user-agent") or "").lower()
+    path = request.url.path
+
+    # Keep-alive and the port check stay open; everything else is locked.
+    if path == "/" or any(path.startswith(p) for p in _OPEN_PREFIXES):
+        return await call_next(request)
+
+    if WEB_TOKEN:
+        if any(marker in user_agent for marker in _CRAWLER_MARKERS):
+            return Response(
+                content="403", status_code=403, media_type="text/plain"
+            )
+        token = request.query_params.get("token") or request.cookies.get(
+            "bt_token"
+        )
+        if token != WEB_TOKEN:
+            return Response(
+                content="token required",
+                status_code=403,
+                media_type="text/plain",
+            )
+        response = await call_next(request)
+        if path.startswith("/chart"):
+            # Plant the cookie so static files and candle polling
+            # (which never carry the query param) pass the gate too.
+            response.set_cookie(
+                "bt_token", WEB_TOKEN, max_age=30 * 86_400
+            )
+        return response
+
+    return await call_next(request)
+
+
+@app.get("/robots.txt")
+async def robots():
+    return Response(
+        content="User-agent: *\nDisallow: /\n",
+        media_type="text/plain",
+    )
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")

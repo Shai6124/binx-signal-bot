@@ -6,6 +6,8 @@ from urllib.parse import quote, urlencode
 from aiogram.enums import ParseMode
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from config import WEB_TOKEN
+
 logger = logging.getLogger(__name__)
 
 
@@ -14,8 +16,13 @@ def chart_keyboard(
     symbol: str,
     levels: dict,
     entry: float,
+    token: str = "",
 ) -> InlineKeyboardMarkup | None:
-    """Chart button with the trade levels; None when the web UI is off."""
+    """Chart button with the trade levels; None when the web UI is off.
+
+    The bandwidth gate token travels inside the link (the chart page then
+    plants the cookie for static files and polling).
+    """
     if not web_url:
         return None
     query = urlencode(
@@ -28,6 +35,8 @@ def chart_keyboard(
             "t": int(time.time()),
         }
     )
+    if token:
+        query += f"&token={quote(token)}"
     link = f"{web_url.rstrip('/')}/chart/{quote(symbol)}?{query}"
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -70,6 +79,7 @@ async def send_signal(
             symbol,
             {"tp1": tp1, "tp2": tp2, "tp3": tp3, "stop": stop},
             entry,
+            token=WEB_TOKEN,
         )
 
     last_error: Exception | None = None

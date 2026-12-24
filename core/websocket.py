@@ -25,6 +25,7 @@ from bot.formatting import (
     trade_plan,
 )
 from bot.notifications import chart_keyboard, send_signal
+from config import WEB_TOKEN
 from config import (
     ATR_STOP_MULT,
     BINGX_WS_URL,
@@ -313,7 +314,8 @@ async def _evaluate_shadow(
                     ctx.user_id,
                     _shadow_text(name, symbol, bias, price, shadow_levels),
                     reply_markup=chart_keyboard(
-                        ctx.web_url, symbol, shadow_levels, price
+                        ctx.web_url, symbol, shadow_levels, price,
+                        token=WEB_TOKEN,
                     ),
                 )
             except Exception as exc:
