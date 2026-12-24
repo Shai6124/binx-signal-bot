@@ -124,6 +124,18 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="вин-стоп после TP2: 0 = выкл, 0.5 = середина вход→TP2",
     )
+    # TTL scales with the analysis timeframe: a 4h swing trade needs
+    # days, not hours.  Users can override with --ttl-hours.
+    ttl_default = {"5m": 8.0, "1h": 48.0, "4h": 168.0, "1d": 672.0}
+    parser.add_argument(
+        "--ttl-hours",
+        type=float,
+        default=None,
+        help=(
+            "TTL сделок в часах (по умолчанию: 8ч для 5m, 48ч для 1h, "
+            "168ч для 4h, 672ч для 1d)"
+        ),
+    )
     parser.add_argument(
         "--no-journal",
         action="store_true",
@@ -230,6 +242,13 @@ async def _run(args: argparse.Namespace) -> int:
         end_ms=end_ms,
         trigger_mode=args.mode,
         analysis_tf=args.tf,
+        ttl_hours=(
+            args.ttl_hours
+            if args.ttl_hours is not None
+            else {"5m": 8.0, "1h": 48.0, "4h": 168.0, "1d": 672.0}.get(
+                args.tf, 8.0
+            )
+        ),
     )
     params_overrides: dict = {}
     if args.max_active is not None:
