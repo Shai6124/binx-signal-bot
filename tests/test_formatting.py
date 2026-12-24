@@ -135,32 +135,6 @@ class SignalTextTest(unittest.TestCase):
         "context": {"rsi": 58.2, "adx": 25.3},
     }
 
-    def test_shadow_text_is_clearly_marked(self):
-        from core.websocket import _shadow_text
-
-        # The exact fields the shadow path provides - the KeyError
-        # 'risk_pct' bug shipped because tests used the full LEVELS dict.
-        shadow_levels = {
-            "tp1": LEVELS["tp1"],
-            "tp2": LEVELS["tp2"],
-            "tp3": LEVELS["tp3"],
-            "stop": LEVELS["stop"],
-            "risk_pct": 1.3,
-            "rr1": 1.5,
-        }
-        text = _shadow_text(
-            "bb_squeeze", "SOL-USDT", "UP", 100_250.5, shadow_levels
-        )
-        self.assertIn("🧪 <b>ТЕНЬ · bb_squeeze</b>", text)
-        self.assertIn("НЕ КОПИРОВАТЬ", text)
-        self.assertIn("виртуальный тест", text)
-        self.assertIn("<b>SOL-USDT</b>", text)
-        # The full aligned trade plan is included, like a real signal.
-        self.assertIn("<code>", text)
-        self.assertIn("TP1", text)
-        self.assertIn("RR 1:1.50", text)
-        self.assertTrue(text.endswith("вердикта по порогу."))
-
     def test_chart_keyboard_carries_levels_and_time(self):
         from bot.notifications import chart_keyboard
 

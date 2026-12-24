@@ -20,7 +20,6 @@ def register_handlers(
     reset_pump_detector_func,
     state,
     user_id: int,
-    shadow_tracker=None,
 ):
     owner = OwnerFilter(user_id)
     dp.message.filter(owner)
@@ -44,13 +43,7 @@ def register_handlers(
         )
 
     async def _stats_text() -> str:
-        text = tracker.get_stats_text(state.session_start)
-        if shadow_tracker is not None:
-            text += (
-                "\n\n🧪 <b>Тени-стратегии</b> (виртуально, не отправляются):\n"
-                + shadow_tracker.strategy_table_text()
-            )
-        return text
+        return tracker.get_stats_text(state.session_start)
 
     @dp.message(Command("stats"))
     async def cmd_stats(message: types.Message):

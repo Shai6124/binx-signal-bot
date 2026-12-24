@@ -229,48 +229,6 @@ CROSS_CHECK_MAX_DIFF_PCT = _env_float("CROSS_CHECK_MAX_DIFF_PCT", 0.4)
 DIGEST_HOUR_UTC = _env_int("DIGEST_HOUR_UTC", 18)
 
 # ---------------------------------------------------------------------------
-# Shadow strategies (week-test layer)
-# ---------------------------------------------------------------------------
-# Candidate strategies are evaluated on every trigger and trade virtually in
-# a separate tracker: no Telegram messages, no main-epoch slots.  Their own
-# stats appear in /stats; decisions and outcomes go to the journal.
-# Empty string disables the layer.
-SHADOW_STRATEGIES = tuple(
-    item.strip().lower()
-    for item in _env_str(
-        "SHADOW_STRATEGIES", "bb_squeeze,clean_trend,rsi2_pullback"
-    ).split(",")
-    if item.strip()
-)
-SHADOW_STATS_FILE = _env_path(
-    "SHADOW_STATS_FILE", BASE_DIR / "shadow_stats.json"
-)
-SHADOW_ACTIVE_FILE = _env_path(
-    "SHADOW_ACTIVE_FILE", BASE_DIR / "shadow_active.json"
-)
-# Shadow entries are also sent to Telegram with a prominent VIRTUAL mark,
-# so the user can watch the candidates live.  Outcomes stay in /stats.
-SHADOW_NOTIFY = _env_bool("SHADOW_NOTIFY", True)
-
-# ---------------------------------------------------------------------------
-# Champion mirrors (geometry challengers, 12.12 deploy)
-# ---------------------------------------------------------------------------
-# Every champion entry (indicator/smc) is mirrored 1:1 in a separate tracker
-# with an alternative geometry: stop 1.0 ATR with the same R-multiples
-# (1.5R / 1.75R / 2.5R).  Same entries, different exits - the cleanest
-# champion/challenger isolation on the live market.
-MIRROR_STATS_FILE = _env_path(
-    "MIRROR_STATS_FILE", BASE_DIR / "mirror_stats.json"
-)
-MIRROR_ACTIVE_FILE = _env_path(
-    "MIRROR_ACTIVE_FILE", BASE_DIR / "mirror_active.json"
-)
-MIRROR_STOP_MULT = _env_float("MIRROR_STOP_MULT", 1.0)
-MIRROR_TP1_MULT = _env_float("MIRROR_TP1_MULT", 1.5)
-MIRROR_TP2_MULT = _env_float("MIRROR_TP2_MULT", 1.75)
-MIRROR_TP3_MULT = _env_float("MIRROR_TP3_MULT", 2.5)
-
-# ---------------------------------------------------------------------------
 # Win-stop after TP2 (per-strategy trade management)
 # ---------------------------------------------------------------------------
 # After TP2 the stop trails to this fraction between entry and TP2
@@ -402,21 +360,6 @@ def validate_config(*, require_telegram: bool = True) -> None:
         problems.append("TP2_STOP_FRACTION должен быть в диапазоне 0..1")
     if not (-1 <= DIGEST_HOUR_UTC <= 23):
         problems.append("DIGEST_HOUR_UTC должен быть -1..23")
-    if SHADOW_STRATEGIES:
-        try:
-            from strategies.registry import EXTRA_STRATEGIES_MAP
-        except Exception as exc:  # pragma: no cover - import guard
-            problems.append(f"Не удалось загрузить стратегии теней: {exc}")
-        else:
-            unknown = [
-                name
-                for name in SHADOW_STRATEGIES
-                if name not in EXTRA_STRATEGIES_MAP
-            ]
-            if unknown:
-                problems.append(
-                    "Неизвестные SHADOW_STRATEGIES: " + ", ".join(unknown)
-                )
     if MAX_SIGNALS_PER_HOUR <= 0:
         problems.append("MAX_SIGNALS_PER_HOUR должен быть > 0")
     if MAX_ACTIVE_SIGNALS <= 0:
