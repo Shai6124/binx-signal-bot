@@ -144,6 +144,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="вин-стоп после TP2: 0 = выкл, 0.5 = середина вход→TP2",
     )
+    parser.add_argument(
+        "--commission-pct",
+        type=float,
+        default=None,
+        help=(
+            "комиссия туда+обратно в %% от цены (BingX taker≈0.05% за сторону, "
+            "итого ~0.1). Вычитается из PnL каждой сделки в R"
+        ),
+    )
     # TTL scales with the analysis timeframe: a 4h swing trade needs
     # days, not hours.  Users can override with --ttl-hours.
     ttl_default = {"5m": 8.0, "1h": 48.0, "4h": 168.0, "1d": 672.0}
@@ -308,6 +317,12 @@ async def _run(args: argparse.Namespace) -> int:
         params_overrides["tp2_stop_fraction"] = args.tp2_stop_fraction
     if params_overrides:
         params = replace(params, **params_overrides)
+    if args.commission_pct is not None:
+        if not (0 <= args.commission_pct <= 1):
+            raise SystemExit("--commission-pct должен быть в диапазоне 0..1 (%)")
+        params = replace(
+            params, commission_round_trip_pct=args.commission_pct
+        )
 
     print("Построение сигналов (индикаторы + SMC + уровни)...")
     triggers = build_triggers(series_by_symbol, params)

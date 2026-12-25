@@ -156,6 +156,7 @@ class BacktestParams:
     feature_max_risk_pct: float = 10.0
     tp1_stop_fraction: float = TP1_STOP_FRACTION
     tp2_stop_fraction: float = TP2_STOP_FRACTION
+    commission_round_trip_pct: float = 0.0
 
     @property
     def outcome_step_ms(self) -> int:
@@ -645,6 +646,7 @@ def simulate(
                 fractions=params.tp_fractions,
                 tp1_stop_fraction=params.tp1_stop_fraction,
                 tp2_stop_fraction=params.tp2_stop_fraction,
+                commission_round_trip_pct=params.commission_round_trip_pct,
                 entry_index=trigger.outcome_index,
                 next_index=trigger.outcome_index + 1,
             )

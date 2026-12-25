@@ -60,6 +60,19 @@ def make_trade(**overrides) -> SimulatedTrade:
 
 
 class SimulatedTradeTest(unittest.TestCase):
+    def test_commission_eats_r(self):
+        # entry=100, stop=98.5 -> risk distance 1.5% of price.
+        # A 0.1% round-trip fee = 0.1/1.5 = 0.0667R per trade.
+        trade = make_trade(commission_round_trip_pct=0.1)
+        trade.process_price(95.0, 1_700_000_000_001)  # stop hit -> LOSS
+        self.assertEqual(trade.status, "LOSS")
+        self.assertAlmostEqual(trade.pnl_r, -1 - 0.1 / 1.5, places=6)
+
+    def test_commission_off_by_default(self):
+        trade = make_trade()
+        trade.process_price(95.0, 1_700_000_000_001)
+        self.assertAlmostEqual(trade.pnl_r, -1.0, places=6)
+
     def test_tp2_win_stop_in_simulator(self):
         trade = make_trade(
             tp1_stop_fraction=0.5, tp2_stop_fraction=0.5

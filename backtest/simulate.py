@@ -26,6 +26,10 @@ class SimulatedTrade:
     fractions: tuple[float, float, float] = (0.5, 0.3, 0.2)
     tp1_stop_fraction: float = 0.0
     tp2_stop_fraction: float = 0.0
+    # Round-trip commission as % of price (taker in + taker out).
+    # 0 = off.  The cost is converted to R via the initial stop distance:
+    # a 0.10% round trip with a stop 1% away eats 0.10R per trade.
+    commission_round_trip_pct: float = 0.0
     entry_index: int = 0
     next_index: int = 0
     tp1_hit: bool = False
@@ -202,8 +206,19 @@ class SimulatedTrade:
     def _close(
         self, status: str, pnl_r: float, time_ms: int, price: float
     ) -> None:
+        pnl = float(pnl_r)
+        if self.commission_round_trip_pct > 0 and self.risk > 0:
+            # Round-trip fee on notional, expressed in R via the initial
+            # stop distance.  self.risk is the never-mutated initial
+            # |entry - stop|, so the cost is the same for every exit path.
+            pnl -= (
+                self.commission_round_trip_pct
+                / 100.0
+                * self.entry
+                / self.risk
+            )
         self.status = status
-        self.pnl_r = float(pnl_r)
+        self.pnl_r = pnl
         self.exit_price = float(price)
         self.exit_time_ms = int(time_ms)
         self.last_price = float(price)
