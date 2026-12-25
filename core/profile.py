@@ -28,6 +28,7 @@ from config import (
     TP1_CLOSE,
     TP2_CLOSE,
     TP3_CLOSE,
+    TRADE_WEEKENDS,
     USER_ACTIVE_HOURS_UTC,
 )
 from core.api import get_klines
@@ -204,6 +205,10 @@ async def _scan_profile_symbol(
     # and gold's best sessions (Asia/Europe) contradict it anyway.
     # Quick-entry profiles (1h stocks) still respect the user's waking
     # hours: a setup the user cannot act on tonight is stale by morning.
+    # Weekends are cut for every profile: synth markets are thin/closed
+    # and the user does not trade Sat/Sun (TRADE_WEEKENDS=false).
+    if not TRADE_WEEKENDS and now.weekday() >= 5:
+        return
     if profile.respect_user_hours and USER_ACTIVE_HOURS_UTC:
         if now.hour not in USER_ACTIVE_HOURS_UTC:
             logger.debug(

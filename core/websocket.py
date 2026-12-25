@@ -42,6 +42,7 @@ from config import (
     MIN_RR_RATIO,
     PER_SYMBOL_COOLDOWN_MIN,
     SHADOW_MODE,
+    TRADE_WEEKENDS,
     USER_ACTIVE_HOURS_UTC,
     TP1_ATR_MULT,
     TP1_CLOSE,
@@ -132,15 +133,17 @@ def _signal_tail(
 def _in_pause_hours(now: datetime | None = None) -> bool:
     """True when new pump entries must not be sent.
 
-    Two reasons, combined: the historically negative UTC hours (Asia
-    night) and the user being asleep (outside USER_ACTIVE_HOURS_UTC) -
-    a signal that cannot be acted on is noise.  Active signals keep
-    being tracked either way.
+    Three reasons, combined: the historically negative UTC hours (Asia
+    night), the user being asleep (outside USER_ACTIVE_HOURS_UTC) and
+    weekends (TRADE_WEEKENDS=false).  Active signals keep being tracked
+    either way.
     """
-    hour = (now or datetime.now(timezone.utc)).hour
-    if SIGNAL_PAUSE_HOURS_UTC and hour in SIGNAL_PAUSE_HOURS_UTC:
+    moment = now or datetime.now(timezone.utc)
+    if not TRADE_WEEKENDS and moment.weekday() >= 5:
         return True
-    if USER_ACTIVE_HOURS_UTC and hour not in USER_ACTIVE_HOURS_UTC:
+    if SIGNAL_PAUSE_HOURS_UTC and moment.hour in SIGNAL_PAUSE_HOURS_UTC:
+        return True
+    if USER_ACTIVE_HOURS_UTC and moment.hour not in USER_ACTIVE_HOURS_UTC:
         return True
     return False
 

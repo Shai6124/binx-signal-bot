@@ -189,6 +189,13 @@ SIGNAL_PAUSE_HOURS_UTC = _parse_pause_hours(
     _env_str("SIGNAL_PAUSE_HOURS_UTC", "0-7")
 )
 
+# Markets the user does not touch on Sat/Sun (synth instruments are thin
+# or closed, crypto weekend pumps are untradable for a Mon-Fri user, and
+# the backtests show nothing is lost: commodities/stocks have ~zero
+# weekend edge and crypto-1d loses ~0.6R/year).  Active signals opened
+# on Friday keep being tracked through the weekend.
+TRADE_WEEKENDS = _env_bool("TRADE_WEEKENDS", False)
+
 # The human behind the signals.  Signals that need a quick manual entry
 # (pump scalps, 1h intraday) are only sent while the user is awake and
 # can act; slow profiles (4h/1d with week-long entry windows) arrive

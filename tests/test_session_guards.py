@@ -18,44 +18,65 @@ class PauseHoursTest(unittest.TestCase):
 
     def test_in_pause_hours(self):
         # Mechanics only: whatever set is configured, membership decides.
-        with patch.object(
-            websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset({2, 3, 4, 5, 13})
-        ):
-            self.assertTrue(
-                websocket._in_pause_hours(datetime(2026, 12, 5, 3, tzinfo=timezone.utc))
-            )
-            self.assertTrue(
-                websocket._in_pause_hours(datetime(2026, 12, 5, 13, tzinfo=timezone.utc))
-            )
-            self.assertFalse(
-                websocket._in_pause_hours(datetime(2026, 12, 5, 17, tzinfo=timezone.utc))
-            )
+        # (TRADE_WEEKENDS=True disables the weekend guard so the Saturday
+        # date does not matter here; weekends have their own test.)
+        with patch.object(websocket, "TRADE_WEEKENDS", True):
+            with patch.object(
+                websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset({2, 3, 4, 5, 13})
+            ):
+                self.assertTrue(
+                    websocket._in_pause_hours(datetime(2026, 12, 5, 3, tzinfo=timezone.utc))
+                )
+                self.assertTrue(
+                    websocket._in_pause_hours(datetime(2026, 12, 5, 13, tzinfo=timezone.utc))
+                )
+                self.assertFalse(
+                    websocket._in_pause_hours(datetime(2026, 12, 5, 17, tzinfo=timezone.utc))
+                )
 
     def test_pause_disabled_when_empty(self):
-        with patch.object(websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset()):
-            with patch.object(websocket, "USER_ACTIVE_HOURS_UTC", frozenset()):
-                self.assertFalse(
-                    websocket._in_pause_hours(
-                        datetime(2026, 12, 5, 3, tzinfo=timezone.utc)
+        with patch.object(websocket, "TRADE_WEEKENDS", True):
+            with patch.object(websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset()):
+                with patch.object(websocket, "USER_ACTIVE_HOURS_UTC", frozenset()):
+                    self.assertFalse(
+                        websocket._in_pause_hours(
+                            datetime(2026, 12, 5, 3, tzinfo=timezone.utc)
+                        )
                     )
-                )
 
     def test_user_asleep_is_paused(self):
         # 21:00 UTC = midnight MSK: outside the 05-20 UTC waking window.
-        with patch.object(websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset()):
-            with patch.object(
-                websocket, "USER_ACTIVE_HOURS_UTC", frozenset(range(5, 21))
-            ):
-                self.assertTrue(
-                    websocket._in_pause_hours(
-                        datetime(2026, 12, 5, 21, tzinfo=timezone.utc)
+        with patch.object(websocket, "TRADE_WEEKENDS", True):
+            with patch.object(websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset()):
+                with patch.object(
+                    websocket, "USER_ACTIVE_HOURS_UTC", frozenset(range(5, 21))
+                ):
+                    self.assertTrue(
+                        websocket._in_pause_hours(
+                            datetime(2026, 12, 5, 21, tzinfo=timezone.utc)
+                        )
                     )
-                )
-                self.assertFalse(
-                    websocket._in_pause_hours(
-                        datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+                    self.assertFalse(
+                        websocket._in_pause_hours(
+                            datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+                        )
                     )
-                )
+
+    def test_weekend_is_paused(self):
+        # 2026-12-26 is a Saturday, 2026-12-25 a Friday.
+        with patch.object(websocket, "TRADE_WEEKENDS", False):
+            with patch.object(websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset()):
+                with patch.object(websocket, "USER_ACTIVE_HOURS_UTC", frozenset()):
+                    self.assertTrue(
+                        websocket._in_pause_hours(
+                            datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
+                        )
+                    )
+                    self.assertFalse(
+                        websocket._in_pause_hours(
+                            datetime(2026, 12, 25, 12, tzinfo=timezone.utc)
+                        )
+                    )
 
 
 class SessionTagTest(unittest.TestCase):
