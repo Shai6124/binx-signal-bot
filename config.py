@@ -255,7 +255,7 @@ TP2_STOP_FRACTION = _env_float("TP2_STOP_FRACTION", 0.5)
 def resolve_exit_fractions(strategy: str) -> tuple:
     """(tp1_stop_fraction, tp2_stop_fraction) for a strategy label.
 
-    Labels look like ``indicator``, ``smc``, ``extra:name``, ``shadow:name``.
+    Labels look like ``indicator``, ``smc``, ``extra:name``.
     Each kind can override the global default with its own env var, so a
     week-test can give every strategy its own exit management.
     """
@@ -264,13 +264,11 @@ def resolve_exit_fractions(strategy: str) -> tuple:
         "indicator": _env_float("EXIT_TP1_STOP_INDICATOR", TP1_STOP_FRACTION),
         "smc": _env_float("EXIT_TP1_STOP_SMC", TP1_STOP_FRACTION),
         "extra": _env_float("EXIT_TP1_STOP_EXTRA", TP1_STOP_FRACTION),
-        "shadow": _env_float("EXIT_TP1_STOP_SHADOW", TP1_STOP_FRACTION),
     }.get(kind, TP1_STOP_FRACTION)
     tp2 = {
         "indicator": _env_float("EXIT_TP2_STOP_INDICATOR", TP2_STOP_FRACTION),
         "smc": _env_float("EXIT_TP2_STOP_SMC", TP2_STOP_FRACTION),
         "extra": _env_float("EXIT_TP2_STOP_EXTRA", TP2_STOP_FRACTION),
-        "shadow": _env_float("EXIT_TP2_STOP_SHADOW", TP2_STOP_FRACTION),
     }.get(kind, TP2_STOP_FRACTION)
     return tp1, tp2
 
