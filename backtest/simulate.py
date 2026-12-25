@@ -30,6 +30,10 @@ class SimulatedTrade:
     # 0 = off.  The cost is converted to R via the initial stop distance:
     # a 0.10% round trip with a stop 1% away eats 0.10R per trade.
     commission_round_trip_pct: float = 0.0
+    # Adverse slippage as % of price.  Charged at entry (market order on
+    # the trigger impulse) and again on market exits (stop/BE/expire fill
+    # worse than the level); TP exits are limit-like and pay nothing.
+    slippage_pct: float = 0.0
     entry_index: int = 0
     next_index: int = 0
     tp1_hit: bool = False
@@ -217,6 +221,15 @@ class SimulatedTrade:
                 * self.entry
                 / self.risk
             )
+        if self.slippage_pct > 0 and self.risk > 0:
+            slip = self.slippage_pct / 100.0
+            # Entry slip: a market entry always fills worse by `slip`.
+            pnl -= slip * self.entry / self.risk
+            # Market-exit slip: stop/BE/expire fills slip on the fraction
+            # that is still open at that moment.  TP exits are limits.
+            if status in ("LOSS", "BE", "EXPIRED", "OPEN"):
+                remaining = max(0.0, 1.0 - self.closed_fraction)
+                pnl -= slip * float(price) / self.risk * remaining
         self.status = status
         self.pnl_r = pnl
         self.exit_price = float(price)

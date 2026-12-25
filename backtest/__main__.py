@@ -153,6 +153,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "итого ~0.1). Вычитается из PnL каждой сделки в R"
         ),
     )
+    parser.add_argument(
+        "--slippage-pct",
+        type=float,
+        default=None,
+        help=(
+            "adverse-проскальзывание в %% от цены: на входе (маркет по "
+            "импульсу) и на стоп/экспир-выходах (TP-выходы без слиппа). "
+            "Реалистично 0.03–0.1% для мажоров"
+        ),
+    )
     # TTL scales with the analysis timeframe: a 4h swing trade needs
     # days, not hours.  Users can override with --ttl-hours.
     ttl_default = {"5m": 8.0, "1h": 48.0, "4h": 168.0, "1d": 672.0}
@@ -323,6 +333,10 @@ async def _run(args: argparse.Namespace) -> int:
         params = replace(
             params, commission_round_trip_pct=args.commission_pct
         )
+    if args.slippage_pct is not None:
+        if not (0 <= args.slippage_pct <= 1):
+            raise SystemExit("--slippage-pct должен быть в диапазоне 0..1 (%)")
+        params = replace(params, slippage_pct=args.slippage_pct)
 
     print("Построение сигналов (индикаторы + SMC + уровни)...")
     triggers = build_triggers(series_by_symbol, params)

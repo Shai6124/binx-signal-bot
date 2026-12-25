@@ -31,6 +31,7 @@ from config import (
 )
 from core.api import get_all_tickers
 from core.net import port_available
+from core.profile import profile_scanner_loop
 from core.pump_detector import PRICE_HISTORY, reset_pump_detector
 from core.state import AppContext, BotState
 from core.tracker import SignalTracker
@@ -279,6 +280,10 @@ async def run() -> None:
                 asyncio.create_task(
                     _reconcile_then_monitor(session, ctx),
                     name="signal-monitor",
+                ),
+                asyncio.create_task(
+                    profile_scanner_loop(session, ctx),
+                    name="profile-scanner",
                 ),
                 asyncio.create_task(
                     daily_digest(ctx), name="daily-digest"

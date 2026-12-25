@@ -234,6 +234,8 @@ async def _send_and_track(
     quick_change: float,
     text: str,
     strategy: str = "indicator",
+    horizon: str = "scalp",
+    ttl_hours: float | None = None,
 ) -> bool:
     if not ctx.state.running:
         return False
@@ -280,6 +282,8 @@ async def _send_and_track(
         levels["tp3"],
         levels["stop"],
         strategy=strategy,
+        horizon=horizon,
+        ttl_hours=ttl_hours,
     )
     if not added:
         return False

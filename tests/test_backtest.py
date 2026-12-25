@@ -73,6 +73,28 @@ class SimulatedTradeTest(unittest.TestCase):
         trade.process_price(95.0, 1_700_000_000_001)
         self.assertAlmostEqual(trade.pnl_r, -1.0, places=6)
 
+    def test_slippage_entry_and_market_exit(self):
+        # entry=100, stop=98.5, risk=1.5. Slip 0.1%:
+        # entry cost = 0.1%*100/1.5 = 0.0667R (always),
+        # stop-exit cost on full position = 0.1%*95/1.5 = 0.0633R.
+        trade = make_trade(slippage_pct=0.1)
+        trade.process_price(95.0, 1_700_000_000_001)  # stop -> LOSS
+        self.assertEqual(trade.status, "LOSS")
+        self.assertAlmostEqual(
+            trade.pnl_r, -1.0 - 0.1 / 1.5 - 0.1 * 95.0 / 150.0, places=6
+        )
+
+    def test_slippage_not_charged_on_full_tp_win(self):
+        # Full TP1->TP2->TP3 run: only the entry slip is paid, no exit slip.
+        trade = make_trade(slippage_pct=0.1, tp1_stop_fraction=0.0)
+        trade.process_price(102.25, 1)   # TP1
+        trade.process_price(103.0, 2)    # TP2
+        trade.process_price(103.75, 3)   # TP3 -> WIN
+        self.assertEqual(trade.status, "WIN")
+        expected = trade.realized_r - 0.1 / 1.5
+        self.assertAlmostEqual(trade.pnl_r, expected, places=6)
+
+
     def test_tp2_win_stop_in_simulator(self):
         trade = make_trade(
             tp1_stop_fraction=0.5, tp2_stop_fraction=0.5

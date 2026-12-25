@@ -389,6 +389,7 @@ class SignalTracker:
         stop: float,
         strategy: str = "indicator",
         horizon: str = "scalp",
+        ttl_hours: float | None = None,
     ) -> bool:
         if self.has_active_signal(symbol):
             return False
@@ -446,7 +447,8 @@ class SignalTracker:
             "realized_r": 0.0,
             "closed_fraction": 0.0,
             "opened_at": now,
-            "expires_at": now + timedelta(hours=SIGNAL_TTL_HOURS),
+            "expires_at": now
+            + timedelta(hours=ttl_hours or SIGNAL_TTL_HOURS),
             "last_price": entry,
             "last_kline_time": int(now.timestamp() * 1000),
             "status": "ACTIVE",

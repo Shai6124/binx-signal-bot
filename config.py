@@ -280,6 +280,11 @@ def resolve_exit_fractions(strategy: str) -> tuple:
 # Shadow mode evaluates the full pipeline and logs would-be signals without
 # sending them to Telegram or adding them to the tracker.
 SHADOW_MODE = _env_bool("SHADOW_MODE", False)
+
+# Multi-horizon profiles (stocks 1h / commodities 4h / crypto 1d) scanned
+# on candle closes by core.profile.  The pump-scalp pipeline is separate
+# and always on.
+PROFILES_ENABLED = _env_bool("PROFILES_ENABLED", True)
 # Optional JSONL journal with features of every analysed trigger.  Disabled by
 # default; enable when collecting live signal DNA.
 SIGNAL_JOURNAL = _env_bool("SIGNAL_JOURNAL", False)
