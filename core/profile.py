@@ -25,7 +25,6 @@ from bot.formatting import copy_line, signal_header, sizing_line, trade_plan
 from config import (
     MAX_ACTIVE_SIGNALS,
     PROFILES_ENABLED,
-    SIGNAL_PAUSE_HOURS_UTC,
     TP1_CLOSE,
     TP2_CLOSE,
     TP3_CLOSE,
@@ -144,12 +143,6 @@ def latest_closed(df, interval_ms: int, now_ms: int) -> tuple[int, float] | None
     return int(times[index]), float(df["close"].iloc[index])
 
 
-def _in_pause(now: datetime) -> bool:
-    if not SIGNAL_PAUSE_HOURS_UTC:
-        return False
-    return now.hour in SIGNAL_PAUSE_HOURS_UTC
-
-
 def _signal_text(profile: Profile, symbol: str, bias: str, price: float,
                  levels: dict) -> str:
     lines = [
@@ -199,12 +192,11 @@ async def _scan_profile_symbol(
         return
 
     now = datetime.now(timezone.utc)
-    if _in_pause(now):
-        logger.debug(
-            "%s: свеча %s закрылась в паузу (UTC %s) — пропуск",
-            symbol, profile.analysis_tf, sorted(SIGNAL_PAUSE_HOURS_UTC),
-        )
-        return
+    # NOTE: the pump pipeline's SIGNAL_PAUSE_HOURS_UTC mask does NOT apply
+    # here.  Profile trades are candle-close driven and were validated by
+    # the backtests WITHOUT any pause; the crypto_1d candle closes at
+    # 00:00 UTC, so a blanket Asia mask would silently kill that profile,
+    # and gold's best sessions (Asia/Europe) contradict it anyway.
 
     df_dir = await get_klines(
         session, symbol, profile.direction_tf, DIRECTION_KLINE_LIMIT
