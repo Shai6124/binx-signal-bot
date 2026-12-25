@@ -179,11 +179,14 @@ def _parse_pause_hours(value: str) -> frozenset:
 
 
 # New signal analysis is paused during hours with a historically negative
-# edge: 02-05 UTC (dead Asia session) and 13:00 UTC (a toxic hour confirmed
-# in both the live journal and the 14-day backtest).  Active signals keep
-# being tracked during the pause; only new entries are blocked.
+# edge.  Narrowed 25.12.2026 to pure Asia (00-07 UTC): the 1-year pump
+# backtest confirmed Asia -2.9R while Europe (+12.3R, PF 3.46) and the US
+# session are positive - the old wide mask (22-8,13) was blocking the
+# first Europe hour and the US after-hours that the data says are fine.
+# Active signals keep being tracked during the pause; only new entries
+# are blocked.  Profiles (stocks/commodities/crypto 1d) are not affected.
 SIGNAL_PAUSE_HOURS_UTC = _parse_pause_hours(
-    _env_str("SIGNAL_PAUSE_HOURS_UTC", "22-8,13")
+    _env_str("SIGNAL_PAUSE_HOURS_UTC", "0-7")
 )
 
 # ---------------------------------------------------------------------------

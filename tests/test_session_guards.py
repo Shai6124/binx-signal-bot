@@ -17,8 +17,10 @@ class PauseHoursTest(unittest.TestCase):
         self.assertEqual(_parse_pause_hours("25,,-3"), frozenset())
 
     def test_in_pause_hours(self):
-        paused = websocket.SIGNAL_PAUSE_HOURS_UTC or frozenset({2, 3, 4, 5, 13})
-        with patch.object(websocket, "SIGNAL_PAUSE_HOURS_UTC", paused):
+        # Mechanics only: whatever set is configured, membership decides.
+        with patch.object(
+            websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset({2, 3, 4, 5, 13})
+        ):
             self.assertTrue(
                 websocket._in_pause_hours(datetime(2026, 12, 5, 3, tzinfo=timezone.utc))
             )
