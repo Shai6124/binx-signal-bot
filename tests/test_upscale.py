@@ -44,8 +44,15 @@ class AssetMappingTest(unittest.TestCase):
         self.assertEqual(
             upscale_asset("NCSINASDAQ1002USD-USDT"), "NASDAQ100"
         )
-        self.assertEqual(upscale_asset("NCCOGOLD2USD-USDT"), "GOLD")
+        # Upscale lists gold as XAU; silver is XAU's sibling XAG.
+        self.assertEqual(upscale_asset("NCCOGOLD2USD-USDT"), "XAU")
         self.assertEqual(upscale_asset("NCCOXAG2USD-USDT"), "XAG")
+
+    def test_synth_with_numeric_prefix(self):
+        # BingX prefixes some contracts with digits: 7241NATGAS2USD.
+        self.assertEqual(
+            upscale_asset("NCCO7241NATGAS2USD-USDT"), "NATGAS"
+        )
 
     def test_forex(self):
         self.assertEqual(upscale_asset("NCFXEUR2USD-USDT"), "EUR")

@@ -182,25 +182,32 @@ def upscale_asset(bingx_symbol: str) -> str | None:
         inner = base[len("NCSK"):]
         for suffix in ("2USD", "USD"):
             if inner.endswith(suffix):
-                return inner[: -len(suffix)] or None
+                inner = inner[: -len(suffix)]
+                # BingX prefixes some contracts with digits (7241NATGAS).
+                return inner.lstrip("0123456789") or None
         return None
     if base.startswith("NCSI"):  # synth indices
         inner = base[len("NCSI"):]
         for suffix in ("2USD", "USD"):
             if inner.endswith(suffix):
-                return inner[: -len(suffix)] or None
+                inner = inner[: -len(suffix)]
+                return inner.lstrip("0123456789") or None
         return None
-    if base.startswith("NCCO"):  # metals/commodities: NCCOGOLD2USD -> GOLD
+    if base.startswith("NCCO"):  # metals/commodities
         inner = base[len("NCCO"):]
         for suffix in ("2USD", "USD"):
             if inner.endswith(suffix):
-                return inner[: -len(suffix)] or None
+                inner = inner[: -len(suffix)]
+                inner = inner.lstrip("0123456789")
+                # BingX GOLD is the spot metal: Upscale lists it as XAU.
+                return {"GOLD": "XAU"}.get(inner, inner) or None
         return None
     if base.startswith("NCFX"):  # forex: NCFXEUR2USD -> EUR
         inner = base[len("NCFX"):]
         for suffix in ("2USD", "USD"):
             if inner.endswith(suffix):
-                return inner[: -len(suffix)] or None
+                inner = inner[: -len(suffix)]
+                return inner.lstrip("0123456789") or None
         return None
     if base.startswith("1000"):
         return base[len("1000"):]  # 1000PEPE -> PEPE if listed
