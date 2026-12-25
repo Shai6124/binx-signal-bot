@@ -33,9 +33,29 @@ class PauseHoursTest(unittest.TestCase):
 
     def test_pause_disabled_when_empty(self):
         with patch.object(websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset()):
-            self.assertFalse(
-                websocket._in_pause_hours(datetime(2026, 12, 5, 3, tzinfo=timezone.utc))
-            )
+            with patch.object(websocket, "USER_ACTIVE_HOURS_UTC", frozenset()):
+                self.assertFalse(
+                    websocket._in_pause_hours(
+                        datetime(2026, 12, 5, 3, tzinfo=timezone.utc)
+                    )
+                )
+
+    def test_user_asleep_is_paused(self):
+        # 21:00 UTC = midnight MSK: outside the 05-20 UTC waking window.
+        with patch.object(websocket, "SIGNAL_PAUSE_HOURS_UTC", frozenset()):
+            with patch.object(
+                websocket, "USER_ACTIVE_HOURS_UTC", frozenset(range(5, 21))
+            ):
+                self.assertTrue(
+                    websocket._in_pause_hours(
+                        datetime(2026, 12, 5, 21, tzinfo=timezone.utc)
+                    )
+                )
+                self.assertFalse(
+                    websocket._in_pause_hours(
+                        datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+                    )
+                )
 
 
 class SessionTagTest(unittest.TestCase):

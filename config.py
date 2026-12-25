@@ -189,6 +189,16 @@ SIGNAL_PAUSE_HOURS_UTC = _parse_pause_hours(
     _env_str("SIGNAL_PAUSE_HOURS_UTC", "0-7")
 )
 
+# The human behind the signals.  Signals that need a quick manual entry
+# (pump scalps, 1h intraday) are only sent while the user is awake and
+# can act; slow profiles (4h/1d with week-long entry windows) arrive
+# anytime.  Hours are MSK, converted to UTC (MSK = UTC+3).
+# Default: 08:00-23:00 MSK = 05:00-20:00 UTC.
+USER_ACTIVE_MSK = _env_str("USER_ACTIVE_MSK", "8-23")
+USER_ACTIVE_HOURS_UTC = frozenset(
+    (hour - 3) % 24 for hour in _parse_pause_hours(USER_ACTIVE_MSK)
+)
+
 # ---------------------------------------------------------------------------
 # Position sizing for manual copying (shown in signals; 0 hides the block)
 # ---------------------------------------------------------------------------

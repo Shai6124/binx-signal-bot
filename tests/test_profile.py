@@ -27,6 +27,20 @@ def make_df(times, closes):
 
 
 class ProfilesTest(unittest.TestCase):
+    def test_user_active_window_conversion(self):
+        # MSK 08:00-23:00 must convert to UTC 05:00-20:00.
+        from config import USER_ACTIVE_HOURS_UTC
+
+        self.assertEqual(USER_ACTIVE_HOURS_UTC, frozenset(range(5, 21)))
+
+    def test_stocks_respect_user_hours_others_do_not(self):
+        stocks = next(p for p in PROFILES if p.name == "stocks_1h")
+        commod = next(p for p in PROFILES if p.name == "commodities_4h")
+        crypto = next(p for p in PROFILES if p.name == "crypto_1d")
+        self.assertTrue(stocks.respect_user_hours)
+        self.assertFalse(commod.respect_user_hours)
+        self.assertFalse(crypto.respect_user_hours)
+
     def test_registry_sanity(self):
         self.assertGreaterEqual(len(PROFILES), 3)
         for profile in PROFILES:

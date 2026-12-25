@@ -28,6 +28,7 @@ from config import (
     TP1_CLOSE,
     TP2_CLOSE,
     TP3_CLOSE,
+    USER_ACTIVE_HOURS_UTC,
 )
 from core.api import get_klines
 from core.journal import record_decision
@@ -71,6 +72,9 @@ class Profile:
     symbols: tuple[str, ...]
     ttl_hours: float
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
+    # True = only signal while the user is awake (quick-entry setups);
+    # False = signal any time (week-long entry windows, morning entry ok).
+    respect_user_hours: bool = False
 
 
 _BASE = StrategyConfig()
@@ -98,6 +102,7 @@ PROFILES: tuple[Profile, ...] = (
         ),
         ttl_hours=48.0,
         strategy=_BASE,
+        respect_user_hours=True,
     ),
     Profile(
         name="commodities_4h",
@@ -197,6 +202,15 @@ async def _scan_profile_symbol(
     # the backtests WITHOUT any pause; the crypto_1d candle closes at
     # 00:00 UTC, so a blanket Asia mask would silently kill that profile,
     # and gold's best sessions (Asia/Europe) contradict it anyway.
+    # Quick-entry profiles (1h stocks) still respect the user's waking
+    # hours: a setup the user cannot act on tonight is stale by morning.
+    if profile.respect_user_hours and USER_ACTIVE_HOURS_UTC:
+        if now.hour not in USER_ACTIVE_HOURS_UTC:
+            logger.debug(
+                "%s [%s]: сетап есть, но пользователь спит (UTC %d) — пропуск",
+                symbol, profile.name, now.hour,
+            )
+            return
 
     df_dir = await get_klines(
         session, symbol, profile.direction_tf, DIRECTION_KLINE_LIMIT

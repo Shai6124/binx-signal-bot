@@ -42,6 +42,7 @@ from config import (
     MIN_RR_RATIO,
     PER_SYMBOL_COOLDOWN_MIN,
     SHADOW_MODE,
+    USER_ACTIVE_HOURS_UTC,
     TP1_ATR_MULT,
     TP1_CLOSE,
     TP2_ATR_MULT,
@@ -129,14 +130,19 @@ def _signal_tail(
 
 
 def _in_pause_hours(now: datetime | None = None) -> bool:
-    """True during the historically negative UTC hours (Asia night + 13:00).
+    """True when new pump entries must not be sent.
 
-    Only new entries are paused; active signals keep being tracked.
+    Two reasons, combined: the historically negative UTC hours (Asia
+    night) and the user being asleep (outside USER_ACTIVE_HOURS_UTC) -
+    a signal that cannot be acted on is noise.  Active signals keep
+    being tracked either way.
     """
-    if not SIGNAL_PAUSE_HOURS_UTC:
-        return False
     hour = (now or datetime.now(timezone.utc)).hour
-    return hour in SIGNAL_PAUSE_HOURS_UTC
+    if SIGNAL_PAUSE_HOURS_UTC and hour in SIGNAL_PAUSE_HOURS_UTC:
+        return True
+    if USER_ACTIVE_HOURS_UTC and hour not in USER_ACTIVE_HOURS_UTC:
+        return True
+    return False
 
 
 def _smc_text(
