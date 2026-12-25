@@ -34,6 +34,13 @@ class SimulatedTrade:
     # the trigger impulse) and again on market exits (stop/BE/expire fill
     # worse than the level); TP exits are limit-like and pay nothing.
     slippage_pct: float = 0.0
+    # Early breakeven: move the stop to entry as soon as one outcome
+    # candle CLOSES in the trade's favour (instead of waiting for TP1).
+    # The stop only ever improves: if TP1 trailing already moved it past
+    # the entry, it stays there.
+    be_after_favorable_candle: bool = False
+    _candle_be_done: bool = field(default=False, init=False, repr=False)
+    _stop_moved: bool = field(default=False, init=False, repr=False)
     entry_index: int = 0
     next_index: int = 0
     tp1_hit: bool = False
@@ -78,10 +85,11 @@ class SimulatedTrade:
 
         stop_hit = price <= self.stop if is_up else price >= self.stop
         if stop_hit:
-            if self.tp1_hit:
+            if self.tp1_hit or self._stop_moved:
                 # After TP1 the stop trails at entry (classic BE) or
-                # part-way to TP1; the remaining fraction closes at the
-                # stop price, banking that move on top of realized_r.
+                # part-way to TP1; the early-candle BE moves it the same
+                # way.  The remaining fraction closes at the current stop
+                # price, banking that move on top of realized_r.
                 remaining = max(0.0, 1.0 - self.closed_fraction)
                 realized = self.realized_r
                 if remaining > 0:
@@ -176,6 +184,24 @@ class SimulatedTrade:
             self.process_price(float(price), close_time_ms)
 
         self.bars_held += 1
+
+        if (
+            self.be_after_favorable_candle
+            and not self._candle_be_done
+            and self.status == "ACTIVE"
+        ):
+            favorable = (
+                close > self.entry if self.is_up else close < self.entry
+            )
+            if favorable:
+                self._candle_be_done = True
+                # Move to breakeven, never worsening an already-trailed
+                # stop (TP1/TP2 trailing may sit past the entry).
+                if self.is_up:
+                    self.stop = max(self.stop, self.entry)
+                else:
+                    self.stop = min(self.stop, self.entry)
+                self._stop_moved = True
 
         if self.status == "ACTIVE" and self.expires_at_ms <= close_time_ms:
             self.expire(close, close_time_ms)

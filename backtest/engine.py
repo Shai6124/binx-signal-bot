@@ -158,6 +158,7 @@ class BacktestParams:
     tp2_stop_fraction: float = TP2_STOP_FRACTION
     commission_round_trip_pct: float = 0.0
     slippage_pct: float = 0.0
+    be_after_favorable_candle: bool = False
 
     @property
     def outcome_step_ms(self) -> int:
@@ -649,6 +650,7 @@ def simulate(
                 tp2_stop_fraction=params.tp2_stop_fraction,
                 commission_round_trip_pct=params.commission_round_trip_pct,
                 slippage_pct=params.slippage_pct,
+                be_after_favorable_candle=params.be_after_favorable_candle,
                 entry_index=trigger.outcome_index,
                 next_index=trigger.outcome_index + 1,
             )

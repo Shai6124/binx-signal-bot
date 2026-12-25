@@ -176,6 +176,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--be-on-candle",
+        action="store_true",
+        help=(
+            "ранний безубыток: стоп на вход сразу после ПЕРВОЙ свечи, "
+            "закрывшейся в сторону сделки (не ждём касания TP1)"
+        ),
+    )
+    parser.add_argument(
         "--no-journal",
         action="store_true",
         help="не писать signals.csv (быстрее и меньше файл)",
@@ -337,6 +345,8 @@ async def _run(args: argparse.Namespace) -> int:
         if not (0 <= args.slippage_pct <= 1):
             raise SystemExit("--slippage-pct должен быть в диапазоне 0..1 (%)")
         params = replace(params, slippage_pct=args.slippage_pct)
+    if args.be_on_candle:
+        params = replace(params, be_after_favorable_candle=True)
 
     print("Построение сигналов (индикаторы + SMC + уровни)...")
     triggers = build_triggers(series_by_symbol, params)

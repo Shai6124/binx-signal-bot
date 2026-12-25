@@ -84,6 +84,36 @@ class SimulatedTradeTest(unittest.TestCase):
             trade.pnl_r, -1.0 - 0.1 / 1.5 - 0.1 * 95.0 / 150.0, places=6
         )
 
+    def test_be_on_first_favorable_candle(self):
+        # Entry 100 (UP).  First candle closes at 101 -> stop jumps to 100.
+        # Price then dips to 99 -> BE close at entry, not a loss.
+        base = 1_700_000_000_000
+        trade = make_trade(be_after_favorable_candle=True)
+        trade.process_candle(100.0, 100.5, 99.8, 101.0, base + 60_000, base + 120_000)
+        self.assertEqual(trade.stop, 100.0)
+        trade.process_candle(101.0, 101.0, 99.0, 99.5, base + 120_000, base + 180_000)
+        self.assertEqual(trade.status, "BE")
+        self.assertAlmostEqual(trade.pnl_r, 0.0, places=6)
+
+    def test_be_on_candle_ignores_unfavorable_close(self):
+        base = 1_700_000_000_000
+        trade = make_trade(be_after_favorable_candle=True)
+        trade.process_candle(100.0, 100.5, 99.0, 99.5, base + 60_000, base + 120_000)
+        self.assertEqual(trade.stop, 98.5)  # стоп не тронут
+        self.assertEqual(trade.status, "ACTIVE")
+
+    def test_be_on_candle_never_worsens_trailed_stop(self):
+        # TP1 hits first (stop trails to 100 by tp1_stop_fraction=0),
+        # the favourable candle then must not move the stop anywhere.
+        base = 1_700_000_000_000
+        trade = make_trade(be_after_favorable_candle=True, tp1_stop_fraction=0.0)
+        trade.process_candle(100.0, 102.5, 99.5, 102.25, base + 60_000, base + 120_000)
+        self.assertTrue(trade.tp1_hit)
+        self.assertEqual(trade.stop, 100.0)
+        trade.process_candle(102.25, 103.0, 101.0, 102.5, base + 120_000, base + 180_000)
+        self.assertEqual(trade.stop, 100.0)
+        self.assertEqual(trade.status, "ACTIVE")
+
     def test_slippage_not_charged_on_full_tp_win(self):
         # Full TP1->TP2->TP3 run: only the entry slip is paid, no exit slip.
         trade = make_trade(slippage_pct=0.1, tp1_stop_fraction=0.0)
