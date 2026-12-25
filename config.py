@@ -196,6 +196,20 @@ SIGNAL_PAUSE_HOURS_UTC = _parse_pause_hours(
 # on Friday keep being tracked through the weekend.
 TRADE_WEEKENDS = _env_bool("TRADE_WEEKENDS", False)
 
+# --- Демо-исполнение (BingX VST или Upscale) ---
+# off = только сигналы в Telegram (как раньше).
+# demo = каждый сигнал автоматически открывается на ДЕМО-счете BingX
+# (VST, виртуальные деньги, домен open-api-vst.bingx.com).
+# upscale = исполнение на демо-челлендже Upscale (upscale.trade) через
+# его публичный API; нужен демо-счёт с опцией API Trading и ключ
+# из «Настройки API и MCP». Реальная торговля не поддерживается кодом.
+TRADE_MODE = _env_str("TRADE_MODE", "off").strip().lower()
+BINGX_API_KEY = _env_str("BINGX_API_KEY", "")
+BINGX_API_SECRET = _env_str("BINGX_API_SECRET", "")
+UPSCALE_API_KEY = _env_str("UPSCALE_API_KEY", "")
+# Конкретный счёт Upscale для исполнения (пусто = первый активный с API Trading)
+UPSCALE_ACCOUNT_ID = _env_str("UPSCALE_ACCOUNT_ID", "")
+
 # The human behind the signals.  Signals that need a quick manual entry
 # (pump scalps, 1h intraday) are only sent while the user is awake and
 # can act; slow profiles (4h/1d with week-long entry windows) arrive
@@ -325,7 +339,9 @@ BINGX_BASE = _env_str("BINGX_BASE", "https://open-api.bingx.com")
 
 # Experimental private trading module.  It is intentionally disabled and is
 # not called anywhere in the signal pipeline.
-ENABLE_TRADING = _env_bool("ENABLE_TRADING", False)
+# The legacy live-trading module (core/trade.py, ENABLE_TRADING) was removed
+# 25.12.2026: execution exists only for demo environments (BingX VST and
+# Upscale demo challenges).  Real-money trading is not supported by code.
 
 
 def validate_config(*, require_telegram: bool = True) -> None:
@@ -335,6 +351,20 @@ def validate_config(*, require_telegram: bool = True) -> None:
     without real credentials.
     """
     problems: list[str] = list(CONFIG_ERRORS)
+
+    if TRADE_MODE not in ("off", "demo", "upscale"):
+        problems.append("TRADE_MODE должен быть off, demo или upscale")
+    if TRADE_MODE == "demo" and not (BINGX_API_KEY and BINGX_API_SECRET):
+        problems.append(
+            "TRADE_MODE=demo требует BINGX_API_KEY и BINGX_API_SECRET "
+            "(ключ с разрешением Perpetual Futures)"
+        )
+    if TRADE_MODE == "upscale" and not UPSCALE_API_KEY:
+        problems.append(
+            "TRADE_MODE=upscale требует UPSCALE_API_KEY (создать: "
+            "Upscale → Настройки → Настройки API и MCP → API-ключи; "
+            "счёт должен иметь опцию API Trading)"
+        )
 
     if require_telegram:
         if not TELEGRAM_TOKEN:

@@ -322,6 +322,16 @@ async def _send_and_track(
         levels["stop"],
         levels["tp1"],
     )
+
+    # Demo execution: mirror the sent plan on the BingX VST demo account.
+    executor = getattr(ctx, "executor", None)
+    if executor is not None:
+        asyncio.create_task(
+            executor.on_signal(
+                symbol, direction, price, levels,
+                strategy=strategy, ttl_hours=ttl_hours or 8.0,
+            )
+        )
     return True
 
 

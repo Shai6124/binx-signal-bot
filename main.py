@@ -30,6 +30,7 @@ from config import (
     validate_config,
 )
 from core.api import get_all_tickers
+from core.execution import DemoExecutor
 from core.net import port_available
 from core.profile import profile_scanner_loop
 from core.pump_detector import PRICE_HISTORY, reset_pump_detector
@@ -41,6 +42,7 @@ from core.websocket import (
     reconcile_active_signals,
     websocket_listener,
 )
+from config import TRADE_MODE, UPSCALE_ACCOUNT_ID
 from web.app import app
 
 
@@ -289,6 +291,34 @@ async def run() -> None:
                     daily_digest(ctx), name="daily-digest"
                 ),
             ]
+
+            if TRADE_MODE == "demo":
+                ctx.executor = DemoExecutor(ctx, session)
+                tasks.append(
+                    asyncio.create_task(
+                        ctx.executor.manage_loop(), name="vst-demo-executor"
+                    )
+                )
+                logger.info(
+                    "Демо-исполнение ВКЛЮЧЕНО (BingX VST): каждый сигнал "
+                    "открывается автоматически на демо-счете"
+                )
+            elif TRADE_MODE == "upscale":
+                from core.upscale_executor import UpscaleExecutor
+
+                ctx.executor = UpscaleExecutor(
+                    ctx, session, UPSCALE_ACCOUNT_ID
+                )
+                tasks.append(
+                    asyncio.create_task(
+                        ctx.executor.manage_loop(),
+                        name="upscale-demo-executor",
+                    )
+                )
+                logger.info(
+                    "Демо-исполнение ВКЛЮЧЕНО (Upscale): каждый сигнал "
+                    "открывается на демо-челлендже upscale.trade"
+                )
 
             if not DISABLE_WEB:
                 server = uvicorn.Server(

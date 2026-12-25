@@ -30,3 +30,4 @@ class AppContext:
     state: BotState
     user_id: int
     web_url: str
+    executor: Any = None
