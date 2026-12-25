@@ -10,6 +10,8 @@ stats.json
 stats.json.bak
 .pytest_cache/
 backtest_cache/
+backtest_cache_binance/
 backtest_results/
+backtest_results_*/
 signal_journal.jsonl
 signal_journal.jsonl.1
