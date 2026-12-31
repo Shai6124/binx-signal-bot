@@ -39,6 +39,9 @@ class SimulatedTrade:
     # The stop only ever improves: if TP1 trailing already moved it past
     # the entry, it stays there.
     be_after_favorable_candle: bool = False
+    # Distance-based breakeven: move the stop to entry as soon as price
+    # travels be_at_r * risk in the trade's favour (wick counts).  0 = off.
+    be_at_r: float = 0.0
     _candle_be_done: bool = field(default=False, init=False, repr=False)
     _stop_moved: bool = field(default=False, init=False, repr=False)
     entry_index: int = 0
@@ -142,6 +145,25 @@ class SimulatedTrade:
             if name == "tp3":
                 self._close("WIN", self.realized_r, time_ms, price)
                 return
+
+        # Distance-based breakeven: price travelled be_at_r * risk in our
+        # favour -> park the stop at the entry (never worsening a stop
+        # that TP1/TP2 trailing already moved into profit).
+        if (
+            self.be_at_r > 0
+            and not self._stop_moved
+            and self.status == "ACTIVE"
+            and self.risk > 0
+        ):
+            travel = (
+                (price - self.entry) if is_up else (self.entry - price)
+            ) / self.risk
+            if travel >= self.be_at_r:
+                self._stop_moved = True
+                if is_up:
+                    self.stop = max(self.stop, self.entry)
+                else:
+                    self.stop = min(self.stop, self.entry)
 
     def process_candle(
         self,

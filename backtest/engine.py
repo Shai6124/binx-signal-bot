@@ -159,6 +159,7 @@ class BacktestParams:
     commission_round_trip_pct: float = 0.0
     slippage_pct: float = 0.0
     be_after_favorable_candle: bool = False
+    be_at_r: float = 0.0
 
     @property
     def outcome_step_ms(self) -> int:
@@ -651,6 +652,7 @@ def simulate(
                 commission_round_trip_pct=params.commission_round_trip_pct,
                 slippage_pct=params.slippage_pct,
                 be_after_favorable_candle=params.be_after_favorable_candle,
+                be_at_r=params.be_at_r,
                 entry_index=trigger.outcome_index,
                 next_index=trigger.outcome_index + 1,
             )

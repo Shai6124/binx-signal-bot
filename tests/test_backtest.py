@@ -114,6 +114,36 @@ class SimulatedTradeTest(unittest.TestCase):
         self.assertEqual(trade.stop, 100.0)
         self.assertEqual(trade.status, "ACTIVE")
 
+    def test_be_at_r_moves_stop_on_travel(self):
+        # Entry 100 (UP), risk 1.5.  Price travels +0.75 (0.5R) -> BE.
+        base = 1_700_000_000_000
+        trade = make_trade(be_at_r=0.5)
+        trade.process_price(100.75, base + 60_000)  # +0.5R travel
+        self.assertEqual(trade.stop, 100.0)
+        trade.process_price(99.5, base + 120_000)   # retest -> BE close
+        self.assertEqual(trade.status, "BE")
+        self.assertAlmostEqual(trade.pnl_r, 0.0, places=6)
+
+    def test_be_at_r_requires_full_distance(self):
+        base = 1_700_000_000_000
+        trade = make_trade(be_at_r=0.5)
+        trade.process_price(100.5, base + 60_000)   # only 0.33R -> no BE
+        self.assertEqual(trade.stop, 98.5)
+        trade.process_price(98.0, base + 120_000)    # stop 98.5 hit -> LOSS
+        self.assertEqual(trade.status, "LOSS")
+        self.assertAlmostEqual(trade.pnl_r, -1.0, places=6)
+
+    def test_be_at_r_never_worsens_trailed_stop(self):
+        # TP1 first (stop trails to entry at fraction 0), travel check
+        # afterwards must not move anything.
+        base = 1_700_000_000_000
+        trade = make_trade(be_at_r=0.5, tp1_stop_fraction=0.0)
+        trade.process_price(102.25, base + 60_000)  # TP1
+        self.assertEqual(trade.stop, 100.0)
+        trade.process_price(101.0, base + 120_000)
+        self.assertEqual(trade.stop, 100.0)
+        self.assertEqual(trade.status, "ACTIVE")
+
     def test_slippage_not_charged_on_full_tp_win(self):
         # Full TP1->TP2->TP3 run: only the entry slip is paid, no exit slip.
         trade = make_trade(slippage_pct=0.1, tp1_stop_fraction=0.0)

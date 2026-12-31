@@ -184,6 +184,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--be-at-r",
+        type=float,
+        default=None,
+        help=(
+            "безубыток по дистанции: стоп на вход, как только цена прошла "
+            "в нашу сторону N рисков (N=0.5 или 1.0). 0/нет = выкл"
+        ),
+    )
+    parser.add_argument(
         "--no-journal",
         action="store_true",
         help="не писать signals.csv (быстрее и меньше файл)",
@@ -347,6 +356,10 @@ async def _run(args: argparse.Namespace) -> int:
         params = replace(params, slippage_pct=args.slippage_pct)
     if args.be_on_candle:
         params = replace(params, be_after_favorable_candle=True)
+    if args.be_at_r is not None:
+        if not (0 <= args.be_at_r <= 10):
+            raise SystemExit("--be-at-r должен быть в диапазоне 0..10 (R)")
+        params = replace(params, be_at_r=args.be_at_r)
 
     print("Построение сигналов (индикаторы + SMC + уровни)...")
     triggers = build_triggers(series_by_symbol, params)
