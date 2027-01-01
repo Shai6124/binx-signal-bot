@@ -20,13 +20,14 @@
 | `TELEGRAM_TOKEN` | (секрет) | уже стоит |
 | `USER_ID` | (секрет) | уже стоит |
 | `WEB_TOKEN` | (секрет — НЕ в репо, репо публичное!) | bandwidth gate: без него все веб-пути закрыты |
-| `MIN_ADX` | `25` | боевой порог по бэктесту (5m: зона 25–30 PF 1.66) |
-| `MAX_ENTRY_ATR` | `0.6` | зона 0.4–0.6 ATR PF 1.67; 0.6–0.8 мёртвая |
+| `UPSCALE_API_KEY` | (секрет, `usk_...`) | авто-исполнение сигналов на демо-счете Upscale |
+| `UPSCALE_ACCOUNT_ID` | `37d1b919-e926-45e0-8154-1a96c8553962` | конкретный демо-счёт |
+| `TRADE_MODE` | `upscale` | включить исполнение (иначе только Telegram) |
 | `SIGNAL_JOURNAL` | `true` | signal-DNA журнал для сбора живой статистики |
-| `TP1_STOP_FRACTION` | `0.5` | стоп после TP1 на середину вход→TP1 |
 
-`PROFILES_ENABLED` по умолчанию true (профили stocks_1h / commodities_4h /
-crypto_1d). Отключить — `PROFILES_ENABLED=false`.
+`MIN_ADX=25` / `MAX_ENTRY_ATR=0.6` / `TP1_STOP_FRACTION=0.5` — уже дефолты
+кода, вручную ставить не нужно. `PROFILES_ENABLED` по умолчанию true.
+`WEB_URL` = `https://binx-signal-bot.onrender.com` — для ссылок на график.
 
 ## 3. Deploy
 

@@ -1,6 +1,6 @@
-# Render Blueprint: бэктест-сигнальный бот.
-# Секреты (TELEGRAM_TOKEN, USER_ID, WEB_URL) вводятся в дашборде Render,
-# а не хранятся в репозитории (sync: false).
+# Render Blueprint: сигнальный бот BingX/Telegram.
+# Секреты (TELEGRAM_TOKEN, USER_ID, WEB_TOKEN, UPSCALE_API_KEY) задаются в
+# Render Environment вручную (sync: false), НЕ в репо - репо публичное.
 services:
   - type: web
     name: binx-signal-bot
@@ -19,12 +19,23 @@ services:
         value: "false"
       - key: SIGNAL_JOURNAL
         value: "true"
-      # Секреты — заполнить в дашборде:
+      # Полный цикл: сигналы + авто-исполнение на ДЕМО-счете Upscale
+      # (реальная торговля кодом не поддерживается - live-домена нет).
+      - key: TRADE_MODE
+        value: upscale
+      # Секреты - вручную в Render Environment:
       - key: TELEGRAM_TOKEN
         sync: false
       - key: USER_ID
         sync: false
-      # Публичный адрес сервиса, станет известен после создания:
+      - key: WEB_TOKEN
+        sync: false
+      - key: UPSCALE_API_KEY
+        sync: false
+      # Счёт Upscale для исполнения (пусто = первый активный с API Trading):
+      - key: UPSCALE_ACCOUNT_ID
+        sync: false
+      # Публичный URL сервиса для ссылок на график в сигналах:
       # https://binx-signal-bot.onrender.com
       - key: WEB_URL
         sync: false
